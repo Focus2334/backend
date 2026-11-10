@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Contracts/Contracts.csproj" />
+    <Project Path="src/MediaManagerService/MediaManagerService.csproj" />
+    <Project Path="src/MediaWorkerService/MediaWorkerService.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CloudMediaVortex.Tests/CloudMediaVortex.Tests.csproj" />
+  </Folder>
+</Solution>

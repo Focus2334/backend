@@ -1,0 +1,6 @@
+@MediaManagerService_HostAddress = http://localhost:5206
+
+GET {{MediaManagerService_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

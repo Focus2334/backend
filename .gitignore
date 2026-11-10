@@ -1,0 +1,26 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+out/
+
+## IDE
+.vs/
+.idea/
+*.swp
+.vscode/*
+!.vscode/launch.json
+!.vscode/tasks.json
+
+## OS
+Thumbs.db
+.DS_Store
+
+## Logs
+*.log
+logs/
+
+## Docker volumes / secrets
+.env

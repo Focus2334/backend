@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: cmv-postgres
+    environment:
+      POSTGRES_USER: cmv
+      POSTGRES_PASSWORD: cmv_pass_dev
+      POSTGRES_DB: cloudmediavortex
+    ports:
+      - "5433:5432"  # 5432 занят локальным PostgreSQL на хосте
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cmv -d cloudmediavortex"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: cmv-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: cmv
+      RABBITMQ_DEFAULT_PASS: cmv_pass_dev
+    ports:
+      - "5673:5672"    # AMQP (5672 занят RabbitMQ в WSL)
+      - "15673:15672"  # Management UI (http://localhost:15673)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:
