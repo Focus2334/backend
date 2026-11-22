@@ -1,3 +1,4 @@
+using System.Text;
 using Contracts;
 using MassTransit;
 using MediaManagerService.Api;
@@ -5,7 +6,10 @@ using MediaManagerService.Hubs;
 using MediaManagerService.Infrastructure;
 using MediaManagerService.Middleware;
 using MediaManagerService.Messaging;
+using MediaManagerService.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -31,10 +35,60 @@ try
     // SignalR Hub для real-time уведомлений.
     builder.Services.AddSignalR();
 
+    // JWT Bearer: токены выпускает IdentityService, здесь только валидация.
+    var jwtSection = builder.Configuration.GetSection(JwtOptions.SectionName);
+    var jwt = jwtSection.Get<JwtOptions>() ?? new JwtOptions();
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            // Claim'ы читаются по исходным именам (sub/email/role).
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidIssuer = jwt.Issuer,
+                ValidateAudience = true,
+                ValidAudience = jwt.Audience,
+                ValidateIssuerSigningKey = true,
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30),
+                NameClaimType = "email",
+                RoleClaimType = "role"
+            };
+
+            // WebSocket-клиенты SignalR не могут задать Authorization header,
+            // поэтому токен передаётся в query string access_token.
+            options.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    var accessToken = context.Request.Query["access_token"];
+                    if (!string.IsNullOrEmpty(accessToken) &&
+                        context.HttpContext.Request.Path.StartsWithSegments("/hubs/jobs"))
+                    {
+                        context.Token = accessToken;
+                    }
+
+                    return Task.CompletedTask;
+                }
+            };
+        });
+    builder.Services.AddAuthorization();
+
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>
     {
         x.AddConsumer<JobCompletionConsumer>();
+
+        // Транзакционный Outbox: команда сохраняется в outbox_message в одной
+        // транзакции с задачей и публикуется фоновым delivery-сервисом MassTransit.
+        x.AddEntityFrameworkOutbox<JobsDbContext>(o =>
+        {
+            o.UsePostgres();
+            o.UseBusOutbox();
+            o.QueryDelay = TimeSpan.FromSeconds(1);
+        });
 
         x.UsingRabbitMq((context, cfg) =>
         {
@@ -71,6 +125,9 @@ try
     app.UseMiddleware<ExceptionHandlingMiddleware>();
 
     app.UseSerilogRequestLogging();
+
+    app.UseAuthentication();
+    app.UseAuthorization();
 
     if (app.Environment.IsDevelopment())
     {

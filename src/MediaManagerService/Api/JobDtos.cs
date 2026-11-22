@@ -10,6 +10,7 @@ public record CreateJobRequest(
 /// <summary>Ответ с состоянием задачи.</summary>
 public record JobResponse(
     Guid Id,
+    Guid UserId,
     string Status,
     string SourceUrl,
     string TargetFormat,

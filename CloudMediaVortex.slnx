@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Contracts/Contracts.csproj" />
+    <Project Path="src/IdentityService/IdentityService.csproj" />
     <Project Path="src/MediaManagerService/MediaManagerService.csproj" />
     <Project Path="src/MediaWorkerService/MediaWorkerService.csproj" />
   </Folder>

@@ -2,6 +2,7 @@ using Contracts;
 using MassTransit;
 using MediaWorkerService.Infrastructure;
 using MediaWorkerService.Infrastructure.Models;
+using MediaWorkerService.MediaProcessing;
 using Microsoft.EntityFrameworkCore;
 
 namespace MediaWorkerService.Messaging;
@@ -11,15 +12,16 @@ namespace MediaWorkerService.Messaging;
 /// Lease-механизм: атомарный перевод Pending → Processing предотвращает
 /// параллельную обработку одной задачи разными репликами воркера.
 /// Идемпотентность: задачи в Processing/Completed/Failed не берутся в работу.
+/// Ошибки не проглатываются: до исчерпания лимита попыток задача возвращается
+/// в Pending и сообщение уходит на Retry, после — публикуется JobFailedEvent,
+/// а сообщение попадает в DLQ (media-processing-worker_error).
 /// </summary>
 public class ProcessMediaConsumer(
     JobsDbContext db,
+    IMediaProcessor mediaProcessor,
     ILogger<ProcessMediaConsumer> logger) :
     IConsumer<ProcessMediaCommand>
 {
-    // Длительность имитации ресурсоемкой работы (ТЗ: Task.Delay с логированием шагов).
-    private static readonly TimeSpan SimulatedWorkDuration = TimeSpan.FromSeconds(5);
-
     public async Task Consume(ConsumeContext<ProcessMediaCommand> context)
     {
         var msg = context.Message;
@@ -44,19 +46,26 @@ public class ProcessMediaConsumer(
             return;
         }
 
+        var attempts = await db.Jobs
+            .AsNoTracking()
+            .Where(j => j.Id == msg.JobId)
+            .Select(j => j.Attempts)
+            .FirstAsync(context.CancellationToken);
+
         using (logger.BeginScope(new Dictionary<string, object>
                {
                    ["CorrelationId"] = msg.CorrelationId,
                    ["JobId"] = msg.JobId
                }))
         {
-            logger.LogInformation("Job {JobId} leased, processing started", msg.JobId);
+            logger.LogInformation(
+                "Job {JobId} leased, processing started (attempt {Attempt}/{MaxAttempts})",
+                msg.JobId, attempts, JobProcessingLimits.MaxAttempts);
 
             try
             {
-                await SimulateWorkAsync(msg, context.CancellationToken);
-
-                var resultUrl = $"https://storage.local/results/{msg.JobId}.{msg.TargetFormat}";
+                // Реальная конвертация через ffmpeg CLI (ТЗ п.3 Сервис 3).
+                var resultUrl = await mediaProcessor.ConvertAsync(msg, context.CancellationToken);
 
                 await context.Publish<JobCompletedEvent>(new
                 {
@@ -76,34 +85,43 @@ public class ProcessMediaConsumer(
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Job {JobId} failed", msg.JobId);
+                if (attempts < JobProcessingLimits.MaxAttempts)
+                {
+                    // Возвращаем задачу в Pending, иначе Retry-политика MassTransit
+                    // не сможет повторно взять lease (задача осталась бы в Processing).
+                    await db.Jobs
+                        .Where(j => j.Id == msg.JobId && j.Status == JobStatus.Processing)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(j => j.Status, JobStatus.Pending)
+                            .SetProperty(j => j.LastUpdated, DateTimeOffset.UtcNow),
+                            CancellationToken.None);
+
+                    logger.LogWarning(
+                        ex,
+                        "Job {JobId} attempt {Attempt}/{MaxAttempts} failed; reset to Pending for retry",
+                        msg.JobId, attempts, JobProcessingLimits.MaxAttempts);
+
+                    // Пробрасываем исключение — MassTransit выполнит Retry (3 × 2 сек).
+                    throw;
+                }
+
+                logger.LogError(
+                    ex,
+                    "Job {JobId} failed after {Attempts} attempt(s); publishing JobFailedEvent and moving message to DLQ",
+                    msg.JobId, attempts);
 
                 await context.Publish<JobFailedEvent>(new
                 {
                     msg.JobId,
                     msg.CorrelationId,
-                    Reason = ex.Message,
+                    Reason = $"Processing failed after {attempts} attempt(s): {ex.Message}",
                     FailedAt = DateTimeOffset.UtcNow
                 }, context.CancellationToken);
 
-                // Не пробрасываем исключение наружу: результат зафиксирован событием,
-                // повторная доставка команды не нужна (иначе — retry/DLQ ради пустого повторного запуска).
+                // Retry-политика исчерпана (MaxAttempts согласован с её интервалами),
+                // поэтому сообщение уйдёт в media-processing-worker_error (DLQ).
+                throw;
             }
-        }
-    }
-
-    /// <summary>
-    /// Имитация ресурсоемкой работы (вместо вызова ffmpeg): пошаговый Task.Delay с логированием.
-    /// </summary>
-    private static async Task SimulateWorkAsync(ProcessMediaCommand msg, CancellationToken ct)
-    {
-        const int steps = 5;
-        var stepDelay = SimulatedWorkDuration / steps;
-
-        for (var i = 1; i <= steps; i++)
-        {
-            await Task.Delay(stepDelay, ct);
-            // TODO: здесь будет вызов ffmpeg CLI (ТЗ п.3 Сервис 3).
         }
     }
 }

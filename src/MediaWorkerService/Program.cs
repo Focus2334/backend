@@ -1,6 +1,7 @@
 using Contracts;
 using MassTransit;
 using MediaWorkerService.Infrastructure;
+using MediaWorkerService.MediaProcessing;
 using MediaWorkerService.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
@@ -27,6 +28,11 @@ try
     builder.Services.AddDbContext<JobsDbContext>(options =>
         options.UseNpgsql(builder.Configuration.GetConnectionString("PostgreSQL")));
 
+    // ffmpeg-обработка (ТЗ п.3 Сервис 3): настройки из секции "Ffmpeg".
+    builder.Services.Configure<FfmpegOptions>(
+        builder.Configuration.GetSection(FfmpegOptions.SectionName));
+    builder.Services.AddSingleton<IMediaProcessor, FfmpegMediaProcessor>();
+
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>
     {
@@ -37,10 +43,9 @@ try
             cfg.Host(new Uri(builder.Configuration.GetConnectionString("RabbitMQ")!));
 
             // Resilience (ТЗ п.5): 3 повторные попытки с интервалом 2 секунды.
-            cfg.UseMessageRetry(r => r.Intervals(
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(2)));
+            // Интервалы выводятся из JobProcessingLimits.MaxAttempts, чтобы лимит
+            // попыток в консьюмере и политика Retry оставались согласованными.
+            cfg.UseMessageRetry(r => r.Intervals(JobProcessingLimits.RetryIntervals));
 
             // Очередь из ТЗ: media-processing-worker (команды на обработку).
             // При исчерпании ретраев сообщение уходит в media-processing-worker_error (DLQ).

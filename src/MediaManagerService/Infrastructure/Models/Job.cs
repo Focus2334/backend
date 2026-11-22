@@ -7,6 +7,9 @@ public class Job
     [Key]
     public Guid Id { get; set; }
 
+    /// <summary>Владелец задачи (логическая ссылка на identity.users.id).</summary>
+    public Guid UserId { get; set; }
+
     [Required]
     [MaxLength(2048)]
     public string SourceUrl { get; set; } = string.Empty;

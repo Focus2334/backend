@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Contracts\Contracts.csproj" />
+    <ProjectReference Include="..\..\src\IdentityService\IdentityService.csproj" />
     <ProjectReference Include="..\..\src\MediaManagerService\MediaManagerService.csproj" />
     <ProjectReference Include="..\..\src\MediaWorkerService\MediaWorkerService.csproj" />
   </ItemGroup>

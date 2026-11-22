@@ -1,15 +1,41 @@
+using MediaManagerService.Infrastructure;
+using MediaManagerService.Security;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
 
 namespace MediaManagerService.Hubs;
 
 /// <summary>
 /// SignalR Hub для real-time уведомлений об изменении статусов задач.
-/// Клиенты подписываются на конкретную задачу методом SubscribeToJob.
+/// Требует JWT (для WebSocket — query string access_token) и разрешает
+/// подписку только на задачи текущего пользователя.
 /// </summary>
-public class JobsHub : Hub
+[Authorize]
+public class JobsHub(JobsDbContext db) : Hub
 {
-    public Task SubscribeToJob(string jobId) =>
-        Groups.AddToGroupAsync(Context.ConnectionId, GroupName(jobId));
+    public async Task SubscribeToJob(string jobId)
+    {
+        if (!Guid.TryParse(jobId, out var id))
+        {
+            throw new HubException("Invalid job id.");
+        }
+
+        var principal = Context.User ?? throw new HubException("Authentication required.");
+        var userId = principal.GetUserId();
+
+        var ownsJob = await db.Jobs
+            .AsNoTracking()
+            .AnyAsync(j => j.Id == id && j.UserId == userId, Context.ConnectionAborted);
+
+        if (!ownsJob)
+        {
+            // Не раскрываем существование чужих задач.
+            throw new HubException("Job not found.");
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(jobId));
+    }
 
     public Task UnsubscribeFromJob(string jobId) =>
         Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(jobId));

@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using MediaManagerService.Infrastructure.Models;
 
@@ -16,6 +17,7 @@ public class JobsDbContext(DbContextOptions<JobsDbContext> options) : DbContext(
 
         job.HasKey(j => j.Id);
         job.Property(j => j.Id).HasColumnName("id").ValueGeneratedNever();
+        job.Property(j => j.UserId).HasColumnName("user_id").IsRequired();
         job.Property(j => j.SourceUrl).HasColumnName("source_url").IsRequired();
         job.Property(j => j.TargetFormat).HasColumnName("target_format").IsRequired();
         job.Property(j => j.Status)
@@ -26,8 +28,10 @@ public class JobsDbContext(DbContextOptions<JobsDbContext> options) : DbContext(
         job.Property(j => j.CreatedAt).HasColumnName("created_at");
         job.Property(j => j.LastUpdated).HasColumnName("last_updated");
 
-        // Индекс 1: история задач пользователя (задел под UserId на этапе авторизации).
-        // IX_Jobs_UserId будет добавлен вместе с колонкой user_id на этапе авторизации.
+        // Индекс 1 (ТЗ п.4): история задач пользователя
+        // (WHERE user_id = @userId). FK на identity.users не создаётся:
+        // таблица принадлежит другому сервису/схеме, ссылка логическая.
+        job.HasIndex(j => j.UserId).HasDatabaseName("IX_Jobs_UserId");
 
         // Индекс 2 (композитный, ТЗ п.4): быстрый поиск зависших задач Cron-воркером
         // (WHERE status = 'Processing' AND last_updated < @time).
@@ -47,5 +51,11 @@ public class JobsDbContext(DbContextOptions<JobsDbContext> options) : DbContext(
 
         // Связь one-to-many с Job по конвенции (JobId -> jobs.id).
         jobEvent.HasIndex(e => e.JobId).HasDatabaseName("IX_JobEvents_JobId");
+
+        // MassTransit EF Outbox: хранение исходящих сообщений и состояния доставки
+        // в той же БД, чтобы публикация команды была атомарна с записью задачи.
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
     }
 }
