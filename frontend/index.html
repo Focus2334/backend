@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CloudMediaVortex — демо-панель</title>
+    <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <span class="logo">CMV</span>
+            <div>
+                <h1>CloudMediaVortex</h1>
+                <p class="muted">Схематичный фронтенд для демонстрации платформы конвертации медиа</p>
+            </div>
+        </div>
+        <div class="topbar-right">
+            <span id="conn-badge" class="badge badge-offline" title="SignalR">SignalR: offline</span>
+            <span id="user-badge" class="badge badge-muted">Не авторизован</span>
+        </div>
+    </header>
+
+    <main class="layout">
+        <!-- 1. Аутентификация -->
+        <section class="card">
+            <h2>1. Аутентификация</h2>
+            <p class="muted">IdentityService · <code id="identity-url"></code></p>
+
+            <label>Email
+                <input id="auth-email" type="email" placeholder="user@example.com" value="demo@example.com" autocomplete="username" />
+            </label>
+            <label>Пароль
+                <input id="auth-password" type="password" placeholder="не менее 8 символов" value="StrongPass123" autocomplete="current-password" />
+            </label>
+
+            <div class="row">
+                <button id="btn-register" class="btn">Зарегистрироваться</button>
+                <button id="btn-login" class="btn btn-primary">Войти</button>
+                <button id="btn-logout" class="btn btn-ghost" disabled>Выйти</button>
+            </div>
+            <p id="auth-status" class="status muted"></p>
+        </section>
+
+        <!-- 2. Создание задачи -->
+        <section class="card">
+            <h2>2. Создать задачу конвертации</h2>
+            <p class="muted">MediaManagerService · <code id="manager-url"></code></p>
+
+            <label>URL источника (http/https)
+                <input id="job-url" type="text" placeholder="https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4" value="https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4" />
+            </label>
+            <label>Целевой формат
+                <select id="job-format">
+                    <option value="mp4">mp4</option>
+                    <option value="webm" selected>webm</option>
+                    <option value="mkv">mkv</option>
+                    <option value="avi">avi</option>
+                    <option value="mov">mov</option>
+                    <option value="mp3">mp3</option>
+                    <option value="wav">wav</option>
+                    <option value="flac">flac</option>
+                    <option value="ogg">ogg</option>
+                    <option value="jpg">jpg</option>
+                    <option value="png">png</option>
+                    <option value="webp">webp</option>
+                </select>
+            </label>
+
+            <div class="row">
+                <button id="btn-create" class="btn btn-primary" disabled>Создать задачу</button>
+                <button id="btn-refresh" class="btn" disabled>Обновить список</button>
+            </div>
+            <p id="job-status" class="status muted"></p>
+        </section>
+
+        <!-- 3. Статистика -->
+        <section class="card card-wide">
+            <h2>3. Статистика конвертаций</h2>
+            <div class="stats-grid">
+                <div class="stat"><span class="stat-value" id="stat-total">—</span><span class="stat-label">Всего</span></div>
+                <div class="stat"><span class="stat-value" id="stat-pending">—</span><span class="stat-label">Pending</span></div>
+                <div class="stat"><span class="stat-value" id="stat-processing">—</span><span class="stat-label">Processing</span></div>
+                <div class="stat"><span class="stat-value stat-ok" id="stat-completed">—</span><span class="stat-label">Completed</span></div>
+                <div class="stat"><span class="stat-value stat-err" id="stat-failed">—</span><span class="stat-label">Failed</span></div>
+                <div class="stat"><span class="stat-value" id="stat-success">—</span><span class="stat-label">Success rate</span></div>
+                <div class="stat"><span class="stat-value" id="stat-avg">—</span><span class="stat-label">Ср. обработка, с</span></div>
+            </div>
+            <div id="stats-formats" class="chips muted"></div>
+        </section>
+
+        <!-- 4. Задачи -->
+        <section class="card card-wide">
+            <h2>4. Задачи пользователя</h2>
+            <div class="table-wrap">
+                <table id="jobs-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Статус</th>
+                            <th>Формат</th>
+                            <th>Источник</th>
+                            <th>Попытки</th>
+                            <th>Создана</th>
+                            <th>Обновлена</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="jobs-body">
+                        <tr><td colspan="8" class="muted center">Войдите, чтобы увидеть задачи</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- 5. Журнал событий -->
+        <section class="card card-wide">
+            <h2>5. Журнал событий (SignalR / API)</h2>
+            <div class="row">
+                <button id="btn-clear-log" class="btn btn-ghost">Очистить журнал</button>
+            </div>
+            <pre id="log" class="log"></pre>
+        </section>
+    </main>
+
+    <footer class="footer muted">
+        Демо-панель. Учётные данные и токены хранятся только в localStorage браузера.
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+# Единая точка входа CloudMediaVortex.
+#
+# SITE_ADDR=:80            — HTTP по IP (без домена, TLS нет)
+# SITE_ADDR=cmv.example.com — автоматический HTTPS-сертификат Let's Encrypt
+#                             (нужны открытые 80/tcp и 443/tcp, DNS A-запись на IP ВМ)
+{
+	admin off
+}
+
+{$SITE_ADDR::80} {
+	encode zstd gzip
+
+	# IdentityService: регистрация, логин, /me и Swagger (/identity/swagger).
+	handle /api/auth/* {
+		reverse_proxy identity:8080
+	}
+	handle /identity/* {
+		reverse_proxy identity:8080
+	}
+
+	# MediaManagerService: REST API, SignalR (WebSocket), health, Swagger/OpenAPI.
+	handle /api/* {
+		reverse_proxy manager:8080
+	}
+	handle /hubs/* {
+		reverse_proxy manager:8080
+	}
+	handle /health {
+		reverse_proxy manager:8080
+	}
+	handle /swagger* {
+		reverse_proxy manager:8080
+	}
+	handle /openapi* {
+		reverse_proxy manager:8080
+	}
+
+	# Демонстрационный фронтенд (frontend/) — статика на корне сайта.
+	# Все остальные пути не найдены здесь → 404.
+	handle {
+		root * /srv/frontend
+		file_server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

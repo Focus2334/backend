@@ -45,9 +45,12 @@ public partial class FfmpegMediaProcessor(
         var outputDirectory = Path.GetFullPath(opts.OutputDirectory);
         Directory.CreateDirectory(outputDirectory);
 
-        var finalPath = Path.Combine(outputDirectory, $"{command.JobId:N}.{format.ToLowerInvariant()}");
+        var extension = format.ToLowerInvariant();
+        var finalPath = Path.Combine(outputDirectory, $"{command.JobId:N}.{extension}");
         // Атомарность перезапусков: сначала пишем во временный файл, потом переименовываем.
-        var tempPath = finalPath + ".tmp";
+        // Расширение формата обязано оставаться в конце имени: ffmpeg определяет
+        // контейнер по расширению и путь "...webm.tmp" распознать не может.
+        var tempPath = Path.Combine(outputDirectory, $"{command.JobId:N}.tmp.{extension}");
 
         var timeout = TimeSpan.FromMinutes(opts.TimeoutMinutes);
 

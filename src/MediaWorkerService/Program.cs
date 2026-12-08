@@ -1,8 +1,11 @@
+using CloudMediaVortex.Telemetry;
 using Contracts;
 using MassTransit;
 using MediaWorkerService.Infrastructure;
 using MediaWorkerService.MediaProcessing;
 using MediaWorkerService.Messaging;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 
@@ -14,13 +17,14 @@ try
 {
     Log.Information("Starting MediaWorkerService");
 
-    var builder = Host.CreateApplicationBuilder(args);
+    // Воркер поднимает минимальный web-хост (Kestrel) только ради /metrics и /health.
+    var builder = WebApplication.CreateBuilder(args);
 
     // Serilog: структурное JSON-логирование в stdout (требование ТЗ, раздел 6).
     builder.Logging.ClearProviders();
     builder.Logging.AddSerilog(new LoggerConfiguration()
         .ReadFrom.Configuration(builder.Configuration)
-        .Enrich.FromLogContext()
+        .AddCloudMediaVortexObservability(builder.Configuration, "MediaWorkerService")
         .CreateLogger());
 
     // Минимальный контекст: воркер работает только с таблицей jobs.
@@ -32,6 +36,12 @@ try
     builder.Services.Configure<FfmpegOptions>(
         builder.Configuration.GetSection(FfmpegOptions.SectionName));
     builder.Services.AddSingleton<IMediaProcessor, FfmpegMediaProcessor>();
+
+    // Бизнес-метрики задач (jobs_created/completed/failed, длительность обработки).
+    builder.Services.AddSingleton<JobMetrics>();
+
+    // Телеметрия (ТЗ п.6): трейсы (OTLP→Jaeger), метрики (Prometheus /metrics), обогащение логов.
+    builder.AddCloudMediaVortexTelemetry("MediaWorkerService");
 
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>
@@ -61,8 +71,15 @@ try
     // Cron-воркер: восстановление зависших задач.
     builder.Services.AddHostedService<StaleJobRecoveryService>();
 
-    var host = builder.Build();
-    host.Run();
+    var app = builder.Build();
+
+    // /metrics (Prometheus) + сквозной CorrelationId/UserId в логах.
+    app.UseCloudMediaVortexTelemetry();
+
+    app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "MediaWorkerService" }))
+        .WithName("Health");
+
+    app.Run();
 }
 catch (Exception ex)
 {

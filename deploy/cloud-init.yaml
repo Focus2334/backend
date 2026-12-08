@@ -1,0 +1,26 @@
+#cloud-config
+# Минимальная подготовка ВМ Ubuntu 24.04: Docker Engine + Compose v2.
+# Передаётся в yc compute instance create через --metadata-from-file user-data=deploy/cloud-init.yaml
+
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+users:
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCwpdpyN62fV7DCtdDmHMm3hrs3UX86gtVcBdIDJPg3rI3L5hV4zHyvQqlmPVgnKsoc42TydJvUuS5bWgfb5YNRtO6z/NygGKkkLLcMrGuhx3BoPfMSXCHqG9ALyb12kvXNm8hHB2xVQU0dCon4x1r6DhrCJksAjo85GWGq5s6ax7wls9hFMa+56EIHoH/TPwO2XitHTnP7u9vlZTihDPbRasl3hm/9k5z5ykanaRHEF6yib1GNH5iGkdiCRyIkbqOjJIh5PcnVOj9GtMoa/huQ/inXYaGL3bMqIlJHBH+MN8WTygKorqmaEN9D7p8UA2VOGzwDUg8WsqpJOdDMCdu1oMj/sK5o2rV81sY88D/RelNazMjgJ8KF+J7youVINDvcsGBX6QS4XydWNe2soc4vkvV/C3Q6J/fBHRubW5VsVgN6HIeRSvQn9RKWnsxYMjhIGkPAl6NkaiM2lJmi+wQRfkwSqS1YiHnF4cxo6NEcZZoYVNkwsnK7vzsuGKVQeECI0c3Rg2lKT8zlD1Yy6yQJVhbENybFRdMPLXmFZ1hJSd6osNDxeD/isMML5RvTb02TrQLRbHUnL0mf2djdD4qd2BRNHisMHWNBYAyiRcUqpUX/KoRlxCYdhzCDN4Mq5mI/ZsLsnLUls1bqZs6pZm3FrFeqmCRkaQGtsYPZVohJ2w== adm@DESKTOP-1V879J3
+runcmd:
+  - systemctl enable --now docker
+  - usermod -aG docker ubuntu
+  - mkdir -p /opt/cloudmediavortex
+  - chown ubuntu:ubuntu /opt/cloudmediavortex
+  - docker --version
+  - docker compose version
+
+final_message: "CloudMediaVortex host is ready: $(docker --version)"

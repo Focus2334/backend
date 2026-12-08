@@ -3,12 +3,16 @@
 Микросервисная платформа асинхронной конвертации медиафайлов:
 **IdentityService** (регистрация и JWT), **MediaManagerService** (WebAPI + SignalR), **MediaWorkerService** (worker), PostgreSQL, RabbitMQ.
 
+> **Деплой в Yandex Cloud:** пошаговая инструкция — [`DEPLOY-YANDEX-CLOUD.md`](DEPLOY-YANDEX-CLOUD.md)
+> (Docker-образы → Yandex Container Registry → ВМ с Docker Compose → Caddy с TLS).
+> Готовые артефакты: [`Dockerfile`](Dockerfile), [`deploy/`](deploy/).
+
 ## 0. Предварительные требования
 
 - **.NET SDK 10** (`dotnet --list-sdks` должен показать 10.x).
 - **Docker Desktop** запущен (демон отвечает на `docker info`).
 - **ffmpeg** в `PATH` (или укажите путь в `Ffmpeg:BinaryPath`; для прогона без ffmpeg установите `Ffmpeg:Enabled=false` — включится имитация работы).
-- Свободные порты: **5000** (Manager API), **5001** (Identity API), **5433** (PostgreSQL), **5673** (RabbitMQ), **15673** (RabbitMQ UI).
+- Свободные порты: **5000** (Manager API), **5001** (Identity API), **5433** (PostgreSQL), **5673** (RabbitMQ), **15673** (RabbitMQ UI), **9464** (worker `/metrics`), **16686** (Jaeger UI), **4317/4318** (OTLP), **9090** (Prometheus), **9200** (Elasticsearch), **5601** (Kibana).
 
 > На этой машине порты 5432/5672 заняты локальными сервисами (Windows-PostgreSQL и RabbitMQ в WSL), поэтому используется смещенный маппинг. Креды инфраструктуры: `cmv / cmv_pass_dev`.
 >
@@ -130,6 +134,23 @@ set TOKEN=<JWT>
 - невалидный email / короткий пароль (< 8 символов) → **400 ValidationProblem**;
 - запрос к `/api/jobs` без токена или с истёкшим токеном → **401**.
 
+### 4.5. Swagger UI
+
+В окружении `Development` у обоих сервисов доступен интерактивный Swagger UI:
+
+| Сервис | Swagger UI | OpenAPI-документ |
+|---|---|---|
+| IdentityService | <http://localhost:5001/swagger> | <http://localhost:5001/openapi/v1.json> |
+| MediaManagerService | <http://localhost:5000/swagger> | <http://localhost:5000/openapi/v1.json> |
+
+Как пользоваться:
+
+1. Откройте Swagger UI нужного сервиса.
+2. Нажмите **Authorize**, вставьте JWT (без префикса `Bearer`) и подтвердите.
+3. Защищённые операции (`POST /api/jobs`, `GET /api/jobs`, `GET /api/auth/me`) помечены замком и будут отправлять `Authorization: Bearer <JWT>`.
+
+Схема Bearer добавляется в OpenAPI через document/operation transformer, поэтому `Authorize` появляется только там, где действительно требуется токен (`register`/`login` остаются анонимными).
+
 ## 5. Проверка основного сценария
 
 ### 5.1. Создание задачи
@@ -217,6 +238,36 @@ docker exec -e PGPASSWORD=cmv_pass_dev cmv-postgres psql -U cmv -d cloudmediavor
 Ожидаемо для каждой задачи: `JobCreated` и `Completed`/`Failed` с CorrelationId.
 CorrelationId сквозной: он присутствует в логах Manager (POST), Worker (lease/complete) и Manager (переход в финальный статус).
 
+### 5.7. Статистика конвертаций
+
+```bat
+:: Сводка + срезы по форматам и дням
+curl -s "http://localhost:5000/api/jobs/stats?groupBy=all" ^
+     -H "Authorization: Bearer %TOKEN%"
+
+:: Только по форматам (или ?groupBy=day)
+curl -s "http://localhost:5000/api/jobs/stats?groupBy=format" ^
+     -H "Authorization: Bearer %TOKEN%"
+
+:: Период (по createdAt)
+curl -s "http://localhost:5000/api/jobs/stats?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z" ^
+     -H "Authorization: Bearer %TOKEN%"
+```
+
+Ответ содержит `totals` (распределение по статусам), `successRate`, `avgProcessingSeconds`, `byFormat[]`, `byDay[]`, `lastJobAt`. Агрегаты строятся только по задачам текущего пользователя. `groupBy` — `all` (по умолчанию), `day` или `format`; неверное значение или `from > to` → **400 ValidationProblem**.
+
+### 5.8. Скачивание результата
+
+Готовый файл отдаёт MediaManagerService: `GET /api/jobs/{id}/result` (JWT + проверка владельца), только для задач в статусе `Completed`. Manager читает тот же каталог, куда пишет воркер (`Storage:OutputDirectory`; в production — общий docker volume `worker-output`, смонтированный в `/data/output`). В ответе задачи (`JobResponse`) появляется поле `downloadUrl` с относительной ссылкой.
+
+```bat
+curl -s -L -o result.webm ^
+     -H "Authorization: Bearer %TOKEN%" ^
+     http://localhost:5000/api/jobs/<JOB_ID>/result
+```
+
+Для `Pending`/`Processing` — **409 ProblemDetails**; для чужой/несуществующей задачи — **404**. Демо-панель для завершённых задач показывает ссылку «скачать» (файл забирается через `fetch` с заголовком `Authorization`).
+
 ## 6. Дополнительные проверки (опционально)
 
 - **Очереди**: в RabbitMQ UI (http://localhost:15673) видно очереди `media-processing-worker` и `media-processing-manager` с активными консьюмерами; `_error`-очереди пусты при штатной работе.
@@ -226,7 +277,106 @@ CorrelationId сквозной: он присутствует в логах Mana
 - **Таймаут обработки**: `Ffmpeg:TimeoutMinutes` (по умолчанию 8) меньше порога Cron-воркера (10 мин), поэтому восстановление не пересекается с работающим ffmpeg.
 - **Изоляция задач**: пользователь видит и может подписаться только на свои задачи; чужие возвращают 404 / `HubException`.
 
-## 7. Остановка
+### 6.1. Реальный ffmpeg-прогон
+
+1. Установите ffmpeg так, чтобы `ffmpeg` был в `PATH`, либо укажите полный путь в `Ffmpeg:BinaryPath` (или переменной окружения `Ffmpeg__BinaryPath`). Для проверки результата удобен `ffprobe`.
+2. Подготовьте тестовый файл и раздайте его по HTTP:
+
+```bat
+ffmpeg -y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 ^
+       -t 5 -c:v libx264 -pix_fmt yuv420p -c:a aac -movflags +faststart sample.mp4
+python -m http.server 8080
+```
+
+3. Создайте задачу: `sourceUrl=http://127.0.0.1:8080/sample.mp4`, `targetFormat=webm`.
+4. Ожидаемо: `Processing → Completed` за несколько секунд, в логах воркера `ffmpeg progress` и `ffmpeg finished`, файл `src/MediaWorkerService/output/<jobIdN>.webm`, в `job_events` — `file:///...` URI результата.
+5. Проверка результата:
+
+```bat
+ffprobe -v error -show_entries format=format_name,duration,size ^
+        -show_entries stream=codec_name,codec_type,width,height ^
+        -of json src/MediaWorkerService/output/<jobIdN>.webm
+```
+
+Ожидаемо для примера выше: `matroska,webm`, `duration ≈ 5`, видео `vp9` 640×360, аудио `opus`.
+
+> ⚠️ Для MP4 по HTTP источник должен поддерживать Range-запросы (S3, nginx) либо иметь `moov` в начале файла (`-movflags +faststart`). `python -m http.server` Range не поддерживает — для локального теста используйте faststart.
+
+## 7. Телеметрия и наблюдаемость (ТЗ п.6)
+
+Телеметрия подключается единым проектом `CloudMediaVortex.Telemetry` для всех сервисов.
+
+| Сигнал | Технология | Локальный UI |
+|---|---|---|
+| Трассировка | OpenTelemetry → OTLP → Jaeger | <http://localhost:16686> |
+| Метрики | OpenTelemetry → Prometheus `/metrics` | <http://localhost:9090> |
+| Логи | Serilog (JSON) → Elasticsearch | <http://localhost:5601> (Kibana) |
+
+`docker compose up -d` поднимает не только PostgreSQL и RabbitMQ, но и Jaeger, Prometheus, Elasticsearch и Kibana.
+
+### 7.1. Эндпоинты метрик
+
+| Сервис | URL |
+|---|---|
+| IdentityService | <http://localhost:5001/metrics> |
+| MediaManagerService | <http://localhost:5000/metrics> |
+| MediaWorkerService | <http://localhost:9464/metrics> |
+
+Проверка: `curl -s http://localhost:5000/metrics | findstr tasks_pending_total`.
+
+### 7.2. Jaeger (распределённая трассировка)
+
+1. Создайте задачу (раздел 5).
+2. Откройте <http://localhost:16686> и выберите сервис `MediaManagerService` или `MediaWorkerService`.
+3. В трейсе видна цепочка: `POST /api/jobs` → публикация MassTransit → потребление в воркере → `UPDATE jobs`. `TraceId`/`SpanId` присутствуют в логах всех сервисов (обогащение `ActivityEnricher`).
+
+### 7.3. Prometheus (метрики)
+
+- Бизнес-метрики: `jobs_created_total`, `jobs_completed_total`, `jobs_failed_total`, `job_processing_duration_seconds`, gauge `tasks_pending_total` / `tasks_processing_total`.
+- Стандартные: `http_server_request_duration_*`, `dotnet_*` (GC, куча, потоки), `process_*`.
+- Примеры запросов в Prometheus: `tasks_pending_total`, `rate(jobs_completed_total[5m])`.
+
+### 7.4. Kibana (логи)
+
+1. Откройте <http://localhost:5601>.
+2. Создайте Data View с индекс-паттерном `cmv-*` (по умолчанию `IndexFormat = cmv-{0:yyyy.MM.dd}`).
+3. Логи содержат `TraceId`, `SpanId`, `CorrelationId`, `UserId`, `service.name` — можно искать по одному CorrelationId.
+
+> В локальной среде отправка логов в Elasticsearch включена (`appsettings.Development.json` → `Telemetry:Elasticsearch:Enabled=true`). Управление: `Telemetry:Enabled`, `Telemetry:PrometheusEnabled`, `Telemetry:Elasticsearch:Enabled` в `appsettings.json`.
+
+## 8. Демонстрационный фронтенд
+
+В каталоге [`frontend/`](frontend/) лежит минимальный схематичный SPA-фронтенд (vanilla HTML/CSS/JS, без сборки) для показа работы приложения: регистрация/логин, создание задачи, живой статус через SignalR, статистика и журнал событий.
+
+### 8.1. Запуск
+
+1. Поднимите инфраструктуру и сервисы (разделы 2–3). Обязательны IdentityService (5001) и MediaManagerService (5000); воркер нужен, чтобы задачи реально обрабатывались.
+2. Откройте панель одним из способов:
+   - **Через MediaManagerService** (рекомендуется, тот же origin): <http://localhost:5000/> — в `Development` сервис сам раздаёт каталог `frontend/`.
+   - **Отдельным статическим сервером**, например: `python -m http.server 5500 --directory frontend` → <http://localhost:5500/>.
+   - **Прямым открытием файла** `frontend/index.html` (origin `null`; CORS это допускает).
+
+### 8.2. Как пользоваться
+
+1. **Аутентификация:** нажмите «Зарегистрироваться» (или «Войти» при повторном запуске). Токен сохраняется в `sessionStorage`.
+2. **Создание задачи:** укажите URL источника и целевой формат → «Создать задачу». Появится строка в таблице со статусом `Pending`.
+3. **Наблюдение:** статус обновляется по SignalR (`JobStatusChanged`), плюс каждые 5 секунд идёт резервный опрос REST. Бейдж `SignalR: online` означает установленное соединение.
+4. **Статистика и журнал** обновляются автоматически; журнал показывает запросы API и события SignalR.
+
+### 8.3. Конфигурация адресов сервисов
+
+По умолчанию фронтенд обращается к `http://localhost:5001` (Identity) и `http://localhost:5000` (Manager). Переопределение — через query-параметры или `localStorage`:
+
+- `frontend/index.html?identity=http://host:5001&manager=http://host:5000`
+- `localStorage.setItem('cmv.config', JSON.stringify({ identity: '...', manager: '...' }))`
+
+CORS настраивается в обоих сервисах секцией `Cors:AllowedOrigins` (`appsettings.json`); `["*"]` — разрешить любой origin (значение по умолчанию для локального демо).
+
+> В production за Caddy панель раздаётся тем же origin, что и API (`http://<IP>/`), а адреса
+> сервисов задаются необязательным `config.js` (`window.CMV_CONFIG`). Подробности — в
+> [`DEPLOY-YANDEX-CLOUD.md`](DEPLOY-YANDEX-CLOUD.md), раздел 5.2.
+
+## 9. Остановка
 
 ```bat
 :: Остановить сервисы: Ctrl+C в их терминалах
@@ -246,8 +396,15 @@ docker compose down -v   :: остановить и удалить данные 
 | POST /api/jobs | создание задачи конвертации (Bearer) |
 | GET /api/jobs/{id} | статус своей задачи (Bearer) |
 | GET /api/jobs | история своих задач (Bearer) |
-| GET /health | liveness (оба сервиса) |
+| GET /api/jobs/stats | агрегированная статистика своих задач (Bearer) |
+| GET /health | liveness (все сервисы) |
+| Демо-фронтенд | http://localhost:5000/ (Development; исходники — `frontend/`) |
+| Swagger UI | http://localhost:5001/swagger, http://localhost:5000/swagger (Development) |
 | OpenAPI | http://localhost:5001/openapi/v1.json, http://localhost:5000/openapi/v1.json (Development) |
 | SignalR Hub | ws://localhost:5000/hubs/jobs?access_token=... |
 | RabbitMQ UI | http://localhost:15673 (cmv / cmv_pass_dev) |
 | PostgreSQL | localhost:5433, БД `cloudmediavortex` (cmv / cmv_pass_dev); схемы `public`, `identity` |
+| Metrics (Prometheus) | /metrics у каждого сервиса: 5001, 5000, 9464 (worker) |
+| Jaeger UI | http://localhost:16686 (OTLP: 4317 gRPC, 4318 HTTP) |
+| Prometheus UI | http://localhost:9090 |
+| Kibana UI | http://localhost:5601 (Elasticsearch: http://localhost:9200) |

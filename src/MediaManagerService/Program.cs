@@ -1,3 +1,6 @@
+using CloudMediaVortex.Telemetry;
+using MediaManagerService.Statistics;
+using MediaManagerService.Telemetry;
 using System.Text;
 using Contracts;
 using MassTransit;
@@ -8,8 +11,12 @@ using MediaManagerService.Middleware;
 using MediaManagerService.Messaging;
 using MediaManagerService.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -26,7 +33,7 @@ try
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services)
-        .Enrich.FromLogContext());
+        .AddCloudMediaVortexObservability(context.Configuration, "MediaManagerService"));
 
     // База данных PostgreSQL.
     builder.Services.AddDbContext<JobsDbContext>(options =>
@@ -76,6 +83,39 @@ try
         });
     builder.Services.AddAuthorization();
 
+    // CORS для демонстрационного фронтенда (frontend/).
+    // Источники задаются в Cors:AllowedOrigins; "*" или пустой список — разрешить любой
+    // источник (удобно для локального демо; в production перечислите конкретные origin'ы).
+    var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>();
+    builder.Services.AddCors(options =>
+    {
+        options.AddDefaultPolicy(policy =>
+        {
+            if (corsOrigins is { Length: > 0 } && !corsOrigins.Contains("*"))
+            {
+                policy.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod();
+            }
+            else
+            {
+                policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+            }
+        });
+    });
+
+    // Телеметрия (ТЗ п.6): трейсы (OTLP→Jaeger), метрики (Prometheus /metrics), обогащение логов.
+    builder.AddCloudMediaVortexTelemetry("MediaManagerService");
+
+    // Бизнес-метрики задач + gauge текущего числа задач в Pending/Processing.
+    builder.Services.AddSingleton<JobMetrics>();
+    builder.Services.AddHostedService<PendingJobsMetrics>();
+
+    // Статистика конвертаций (Этап 6).
+    builder.Services.AddScoped<JobStatsService>();
+
+    // Результаты конвертации: Manager читает файлы из общего каталога
+    // (в production — volume worker-output) для GET /api/jobs/{id}/result.
+    builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.SectionName));
+
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>
     {
@@ -110,7 +150,39 @@ try
         });
     });
 
-    builder.Services.AddOpenApi();
+    builder.Services.AddOpenApi(options =>
+    {
+        // Security scheme для кнопки Authorize в Swagger UI.
+        options.AddDocumentTransformer((document, _, _) =>
+        {
+            document.Components ??= new OpenApiComponents();
+            document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
+            document.Components.SecuritySchemes["Bearer"] = new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "JWT, полученный в IdentityService (POST /api/auth/login)."
+            };
+
+            return Task.CompletedTask;
+        });
+
+        // Bearer требуется только на эндпоинтах с RequireAuthorization()/[Authorize].
+        options.AddOperationTransformer((operation, context, _) =>
+        {
+            if (context.Description.ActionDescriptor.EndpointMetadata.OfType<IAuthorizeData>().Any())
+            {
+                operation.Security ??= [];
+                operation.Security.Add(new OpenApiSecurityRequirement
+                {
+                    [new OpenApiSecuritySchemeReference("Bearer", context.Document)] = []
+                });
+            }
+
+            return Task.CompletedTask;
+        });
+    });
 
     var app = builder.Build();
 
@@ -126,12 +198,54 @@ try
 
     app.UseSerilogRequestLogging();
 
+    app.UseCors();
+
+    // Статическая раздача демонстрационного фронтенда (frontend/) в Development:
+    // после запуска сервиса панель доступна по адресу http://localhost:5000/.
+    if (app.Environment.IsDevelopment())
+    {
+        var frontendPath = Path.GetFullPath(
+            Path.Combine(app.Environment.ContentRootPath, "..", "..", "frontend"));
+        if (Directory.Exists(frontendPath))
+        {
+            var frontendProvider = new PhysicalFileProvider(frontendPath);
+            app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = frontendProvider });
+            app.UseStaticFiles(new StaticFileOptions { FileProvider = frontendProvider });
+        }
+    }
+
     app.UseAuthentication();
     app.UseAuthorization();
 
-    if (app.Environment.IsDevelopment())
+    app.UseCloudMediaVortexTelemetry();
+
+    // Swagger включён в Development или при Swagger:Enabled=true.
+    var swaggerSection = app.Configuration.GetSection("Swagger");
+    if (app.Environment.IsDevelopment() || swaggerSection.GetValue<bool>("Enabled"))
     {
-        app.MapOpenApi();
+        var routePrefix = swaggerSection["RoutePrefix"];
+        var openApiPattern = swaggerSection["OpenApiPattern"];
+        var openApiUrl = string.IsNullOrWhiteSpace(openApiPattern)
+            ? "/openapi/v1.json"
+            : openApiPattern.Replace("{documentName}", "v1");
+
+        // Swagger UI: http://localhost:5000/swagger (документ — /openapi/v1.json).
+        app.UseSwaggerUI(options =>
+        {
+            options.SwaggerEndpoint(openApiUrl, "CloudMediaVortex API v1");
+            options.RoutePrefix = string.IsNullOrWhiteSpace(routePrefix) ? "swagger" : routePrefix;
+            options.DocumentTitle = "CloudMediaVortex API";
+            options.DisplayRequestDuration();
+        });
+
+        if (string.IsNullOrWhiteSpace(openApiPattern))
+        {
+            app.MapOpenApi();
+        }
+        else
+        {
+            app.MapOpenApi(openApiPattern);
+        }
     }
 
     app.MapJobsEndpoints();

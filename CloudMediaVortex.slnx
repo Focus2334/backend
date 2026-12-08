@@ -4,6 +4,7 @@
     <Project Path="src/IdentityService/IdentityService.csproj" />
     <Project Path="src/MediaManagerService/MediaManagerService.csproj" />
     <Project Path="src/MediaWorkerService/MediaWorkerService.csproj" />
+    <Project Path="src/Telemetry/Telemetry.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CloudMediaVortex.Tests/CloudMediaVortex.Tests.csproj" />

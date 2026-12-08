@@ -1,3 +1,4 @@
+using CloudMediaVortex.Telemetry;
 using Contracts;
 using MassTransit;
 using MediaManagerService.Api;
@@ -11,12 +12,13 @@ namespace MediaManagerService.Messaging;
 
 /// <summary>
 /// Консьюмер событий завершения задач (JobCompletedEvent / JobFailedEvent).
-/// Очередь: media-processing-manager. Обновляет статус задачи в БД
-/// и отправляет push-уведомление через SignalR.
+/// Очередь: media-processing-manager. Обновляет статус задачи в БД,
+/// отправляет push-уведомление через SignalR и фиксирует бизнес-метрики.
 /// </summary>
 public class JobCompletionConsumer(
     JobsDbContext db,
     IHubContext<JobsHub> hubContext,
+    JobMetrics metrics,
     ILogger<JobCompletionConsumer> logger) :
     IConsumer<JobCompletedEvent>,
     IConsumer<JobFailedEvent>
@@ -67,6 +69,16 @@ public class JobCompletionConsumer(
             Timestamp = DateTimeOffset.UtcNow
         });
         await db.SaveChangesAsync(ct);
+
+        if (finalStatus == JobStatus.Completed)
+        {
+            metrics.JobCompleted();
+            metrics.RecordProcessingDuration((job.LastUpdated - job.CreatedAt).TotalSeconds);
+        }
+        else
+        {
+            metrics.JobFailed();
+        }
 
         await hubContext.Clients
             .Group(JobsHub.GroupName(jobId.ToString()))

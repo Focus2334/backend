@@ -1,3 +1,4 @@
+using CloudMediaVortex.Telemetry;
 using Contracts;
 using MassTransit;
 using MediaWorkerService.Infrastructure;
@@ -19,6 +20,7 @@ namespace MediaWorkerService.Messaging;
 public class ProcessMediaConsumer(
     JobsDbContext db,
     IMediaProcessor mediaProcessor,
+    JobMetrics metrics,
     ILogger<ProcessMediaConsumer> logger) :
     IConsumer<ProcessMediaCommand>
 {
@@ -46,11 +48,13 @@ public class ProcessMediaConsumer(
             return;
         }
 
-        var attempts = await db.Jobs
+        var jobInfo = await db.Jobs
             .AsNoTracking()
             .Where(j => j.Id == msg.JobId)
-            .Select(j => j.Attempts)
+            .Select(j => new { j.Attempts, j.CreatedAt })
             .FirstAsync(context.CancellationToken);
+
+        var attempts = jobInfo.Attempts;
 
         using (logger.BeginScope(new Dictionary<string, object>
                {
@@ -74,6 +78,10 @@ public class ProcessMediaConsumer(
                     ResultUrl = resultUrl,
                     CompletedAt = DateTimeOffset.UtcNow
                 }, context.CancellationToken);
+
+                metrics.JobCompleted();
+                metrics.RecordProcessingDuration(
+                    (DateTimeOffset.UtcNow - jobInfo.CreatedAt).TotalSeconds);
 
                 logger.LogInformation("Job {JobId} completed, JobCompletedEvent published", msg.JobId);
             }
@@ -117,6 +125,8 @@ public class ProcessMediaConsumer(
                     Reason = $"Processing failed after {attempts} attempt(s): {ex.Message}",
                     FailedAt = DateTimeOffset.UtcNow
                 }, context.CancellationToken);
+
+                metrics.JobFailed();
 
                 // Retry-политика исчерпана (MaxAttempts согласован с её интервалами),
                 // поэтому сообщение уйдёт в media-processing-worker_error (DLQ).

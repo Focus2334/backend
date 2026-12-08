@@ -16,7 +16,31 @@ public record JobResponse(
     string TargetFormat,
     int Attempts,
     DateTimeOffset CreatedAt,
-    DateTimeOffset LastUpdated);
+    DateTimeOffset LastUpdated,
+    /// <summary>Относительная ссылка на скачивание результата (только для Completed).</summary>
+    string? DownloadUrl);
 
 /// <summary>Сообщение для SignalR-клиентов о смене статуса.</summary>
 public record JobStatusChanged(Guid JobId, string Status, string? Message);
+
+/// <summary>Распределение задач по статусам.</summary>
+public record JobStatsTotals(int Total, int Pending, int Processing, int Completed, int Failed);
+
+/// <summary>Срез статистики по целевому формату.</summary>
+public record JobStatsByFormat(string TargetFormat, int Total, int Completed, int Failed);
+
+/// <summary>Срез статистики по дням (для графика).</summary>
+public record JobStatsByDay(DateOnly Date, int Created, int Completed, int Failed);
+
+/// <summary>
+/// Агрегированная статистика конвертаций пользователя (Этап 6).
+/// </summary>
+public record JobStatsResponse(
+    JobStatsTotals Totals,
+    double SuccessRate,
+    double? AvgProcessingSeconds,
+    IReadOnlyList<JobStatsByFormat> ByFormat,
+    IReadOnlyList<JobStatsByDay> ByDay,
+    DateTimeOffset? LastJobAt,
+    DateTimeOffset? From,
+    DateTimeOffset? To);

@@ -1,0 +1,273 @@
+# Production-стек CloudMediaVortex для одной ВМ в Yandex Cloud.
+#
+# Все внешние запросы идут через Caddy (80/443):
+#   /api/auth/* -> IdentityService
+#   остальное   -> MediaManagerService (включая /hubs/jobs — WebSocket)
+#
+# Внутренние сервисы (PostgreSQL, RabbitMQ, Identity, Manager, Worker)
+# не публикуют порты на хост. Секреты и строки подключения — в deploy/.env.
+
+name: cloudmediavortex
+
+x-app: &app
+  restart: unless-stopped
+  networks:
+    - cmv
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    restart: unless-stopped
+    networks:
+      - cmv
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cmv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-cloudmediavortex}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3.13-management-alpine}
+    restart: unless-stopped
+    networks:
+      - cmv
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-cmv}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  identity:
+    <<: *app
+    image: ${REGISTRY:?REGISTRY is required}/cmv-identity:${TAG:-latest}
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__PostgreSQL: ${POSTGRES_CONNECTION:?POSTGRES_CONNECTION is required}
+      Jwt__Issuer: ${JWT_ISSUER:-CloudMediaVortex.Identity}
+      Jwt__Audience: ${JWT_AUDIENCE:-CloudMediaVortex}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      # Swagger за Caddy: /identity/swagger, документ /identity/openapi/v1.json.
+      Swagger__Enabled: ${SWAGGER_ENABLED:-false}
+      Swagger__RoutePrefix: identity/swagger
+      Swagger__OpenApiPattern: "/identity/openapi/{documentName}.json"
+      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch.
+      Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
+      Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
+      Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  manager:
+    <<: *app
+    image: ${REGISTRY:?REGISTRY is required}/cmv-manager:${TAG:-latest}
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__PostgreSQL: ${POSTGRES_CONNECTION:?POSTGRES_CONNECTION is required}
+      ConnectionStrings__RabbitMQ: ${RABBITMQ_CONNECTION:?RABBITMQ_CONNECTION is required}
+      Jwt__Issuer: ${JWT_ISSUER:-CloudMediaVortex.Identity}
+      Jwt__Audience: ${JWT_AUDIENCE:-CloudMediaVortex}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
+      # Swagger: /swagger и /openapi/v1.json (при SWAGGER_ENABLED=true).
+      Swagger__Enabled: ${SWAGGER_ENABLED:-false}
+      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch.
+      Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
+      Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
+      Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+      # Каталог результатов конвертации (общий volume worker-output) для GET /api/jobs/{id}/result.
+      Storage__OutputDirectory: /data/output
+    volumes:
+      # Тот же volume, куда воркер пишет результат (только чтение).
+      - worker-output:/data/output:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  worker:
+    <<: *app
+    image: ${REGISTRY:?REGISTRY is required}/cmv-worker:${TAG:-latest}
+    environment:
+      DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__PostgreSQL: ${POSTGRES_CONNECTION:?POSTGRES_CONNECTION is required}
+      ConnectionStrings__RabbitMQ: ${RABBITMQ_CONNECTION:?RABBITMQ_CONNECTION is required}
+      Ffmpeg__Enabled: ${FFMPEG_ENABLED:-true}
+      Ffmpeg__BinaryPath: ${FFMPEG_BINARY_PATH:-ffmpeg}
+      Ffmpeg__OutputDirectory: /data/output
+      Ffmpeg__TimeoutMinutes: ${FFMPEG_TIMEOUT_MINUTES:-8}
+      # Воркер тоже web-хост: Kestrel отдаёт /metrics и /health на 8080.
+      ASPNETCORE_URLS: http://+:8080
+      Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
+      Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
+      Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
+      Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+    volumes:
+      - worker-output:/data/output
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      # Manager применяет миграции схемы public — воркер стартует после этого.
+      manager:
+        condition: service_healthy
+
+  # --- Наблюдаемость (ТЗ п.6). Включается профилем: --profile observability ---
+
+  jaeger:
+    image: ${JAEGER_IMAGE:-jaegertracing/all-in-one:1.62.0}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"  # Jaeger UI (ограничьте доступ security group)
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v2.55.1}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  elasticsearch:
+    image: ${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.15.3}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kibana:
+    image: ${KIBANA_IMAGE:-docker.elastic.co/kibana/kibana:8.15.3}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    restart: unless-stopped
+    networks:
+      - cmv
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # :80 — HTTP по IP без домена; example.com — автоматический HTTPS (Let's Encrypt).
+      SITE_ADDR: ${SITE_ADDR:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Статический демо-фронтенд раздаётся Caddy на корне (см. Caddyfile).
+      - ./frontend:/srv/frontend:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      identity:
+        condition: service_healthy
+      manager:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  cmv:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  worker-output:
+  caddy-data:
+  caddy-config:
+  elasticsearch-data:

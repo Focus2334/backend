@@ -1,0 +1,26 @@
+# Конфигурация Prometheus для локальной разработки.
+# Сервисы запускаются на хосте (dotnet run), Prometheus — в Docker,
+# поэтому цели адресуются через host.docker.internal.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: identity
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:5001"]
+
+  - job_name: manager
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:5000"]
+
+  - job_name: worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:9464"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
