@@ -494,7 +494,7 @@ ssh -i "$HOME\.ssh\id_ed25519" "ubuntu@$VmIp" "cd /opt/cloudmediavortex && docke
 
 ## 13. Ограничения текущей схемы и следующие шаги
 
-1. **Результаты конвертации.** Воркер пишет файлы в `/data/output` (docker volume `worker-output`), Manager монтирует тот же volume (`Storage__OutputDirectory=/data/output`) и отдаёт файл по `GET /api/jobs/{id}/result` (JWT + проверка владельца; только для `Completed`). Для масштабирования на несколько ВМ/внешних клиентов следующий шаг — Object Storage (S3) с presigned URL (изменение [`FfmpegMediaProcessor`](src/MediaWorkerService/MediaProcessing/FfmpegMediaProcessor.cs)).
+1. **Результаты и загрузки.** Воркер пишет результаты в `/data/output` (docker volume `worker-output`), Manager монтирует тот же volume (`Storage__OutputDirectory=/data/output`) и отдаёт файл по `GET /api/jobs/{id}/result` (JWT + проверка владельца; только для `Completed`). Загруженные пользователем файлы принимает `POST /api/jobs/upload` и хранит в отдельном volume `uploads` (manager — rw, worker — ro; `Storage__UploadsDirectory=/data/uploads`). Для масштабирования на несколько ВМ/внешних клиентов следующий шаг — Object Storage (S3) с presigned URL (изменение [`FfmpegMediaProcessor`](src/MediaWorkerService/MediaProcessing/FfmpegMediaProcessor.cs)).
 2. **Один экземпляр Manager.** SignalR без backplane не масштабируется горизонтально. Для нескольких реплик нужны Application Load Balancer со sticky sessions и Redis backplane.
 3. **Секреты.** `.env` на ВМ — приемлемо для одного окружения. Для production используйте Yandex Lockbox и выдачу секретов в переменные окружения при старте.
 4. **Бэкапы.** Для managed PostgreSQL бэкапы автоматические. Для контейнерного PostgreSQL настройте `pg_dump` по расписанию; volume RabbitMQ — не источник истины.

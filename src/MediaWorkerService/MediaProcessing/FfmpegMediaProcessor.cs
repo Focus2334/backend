@@ -42,6 +42,9 @@ public partial class FfmpegMediaProcessor(
             throw new InvalidOperationException($"Unsupported target format '{command.TargetFormat}'.");
         }
 
+        // Источник — либо URL (ffmpeg читает по HTTP), либо путь к загруженному файлу.
+        var input = string.IsNullOrWhiteSpace(command.SourcePath) ? command.SourceUrl : command.SourcePath;
+
         var outputDirectory = Path.GetFullPath(opts.OutputDirectory);
         Directory.CreateDirectory(outputDirectory);
 
@@ -71,7 +74,7 @@ public partial class FfmpegMediaProcessor(
         process.StartInfo.ArgumentList.Add("-y");
         process.StartInfo.ArgumentList.Add("-nostdin");
         process.StartInfo.ArgumentList.Add("-i");
-        process.StartInfo.ArgumentList.Add(command.SourceUrl);
+        process.StartInfo.ArgumentList.Add(input);
         process.StartInfo.ArgumentList.Add("-progress");
         process.StartInfo.ArgumentList.Add("pipe:1");
         process.StartInfo.ArgumentList.Add("-nostats");

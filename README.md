@@ -268,6 +268,19 @@ curl -s -L -o result.webm ^
 
 Для `Pending`/`Processing` — **409 ProblemDetails**; для чужой/несуществующей задачи — **404**. Демо-панель для завершённых задач показывает ссылку «скачать» (файл забирается через `fetch` с заголовком `Authorization`).
 
+### 5.9. Загрузка своего файла
+
+Кроме конвертации по ссылке можно загрузить локальный файл: `POST /api/jobs/upload` (multipart/form-data, поля `file` и `targetFormat`, JWT). Файл сохраняется в общий каталог (`Storage:UploadsDirectory`; в production — docker volume `uploads`), а воркер читает его как локальный вход ffmpeg (в команде передаётся `SourcePath`).
+
+```bat
+curl -s -X POST http://localhost:5000/api/jobs/upload ^
+     -H "Authorization: Bearer %TOKEN%" ^
+     -F "file=@C:\path\video.mov" ^
+     -F "targetFormat=webm"
+```
+
+Ограничения: `Storage:MaxUploadBytes` (по умолчанию 512 МБ) и `Kestrel:Limits:MaxRequestBodySize`. В демо-панели для этого есть поле выбора файла и кнопка «Загрузить и конвертировать».
+
 ## 6. Дополнительные проверки (опционально)
 
 - **Очереди**: в RabbitMQ UI (http://localhost:15673) видно очереди `media-processing-worker` и `media-processing-manager` с активными консьюмерами; `_error`-очереди пусты при штатной работе.

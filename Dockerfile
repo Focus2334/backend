@@ -69,8 +69,10 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build /app/publish ./
 
-# Каталог результатов конвертации монтируется как volume (см. docker-compose).
-RUN mkdir -p /data/output && chown -R app:app /data
+# Каталоги результатов (/data/output) и загрузок (/data/uploads) монтируются как
+# volumes (см. docker-compose). Права app:app нужны, чтобы manager/worker могли
+# читать и записывать в эти общие volumes.
+RUN mkdir -p /data/output /data/uploads && chown -R app:app /data
 USER app
 
 EXPOSE 8080

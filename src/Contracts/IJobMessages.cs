@@ -9,6 +9,13 @@ public interface ProcessMediaCommand
     Guid JobId { get; }
     string CorrelationId { get; }
     string SourceUrl { get; }
+
+    /// <summary>
+    /// Локальный путь к загруженному пользователем файлу. Если задан — воркер
+    /// использует его как вход вместо SourceUrl (ffmpeg читает файл с диска).
+    /// </summary>
+    string? SourcePath { get; }
+
     string TargetFormat { get; }
 }
 

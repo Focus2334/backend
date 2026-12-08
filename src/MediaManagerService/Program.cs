@@ -12,6 +12,7 @@ using MediaManagerService.Messaging;
 using MediaManagerService.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -113,8 +114,16 @@ try
     builder.Services.AddScoped<JobStatsService>();
 
     // Результаты конвертации: Manager читает файлы из общего каталога
-    // (в production — volume worker-output) для GET /api/jobs/{id}/result.
+    // (в production — volume worker-output) для GET /api/jobs/{id}/result,
+    // а также сохраняет загруженные файлы в общий каталог uploads.
     builder.Services.Configure<StorageOptions>(builder.Configuration.GetSection(StorageOptions.SectionName));
+
+    // Загрузка файлов: увеличиваем лимит multipart-тела (значение согласовано
+    // с Kestrel:Limits:MaxRequestBodySize и Storage:MaxUploadBytes).
+    builder.Services.Configure<FormOptions>(o =>
+    {
+        o.MultipartBodyLengthLimit = 512L * 1024 * 1024;
+    });
 
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>

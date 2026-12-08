@@ -23,6 +23,7 @@ public static class JobsEndpoints
             .RequireAuthorization();
 
         group.MapPost("/", CreateJobAsync).WithName("CreateJob");
+        group.MapPost("/upload", CreateJobFromUploadAsync).WithName("CreateJobFromUpload");
         group.MapGet("/stats", GetStatsAsync).WithName("GetJobStats");
         group.MapGet("/{id:guid}", GetJobAsync).WithName("GetJob");
         group.MapGet("/{id:guid}/result", GetResultAsync).WithName("GetJobResult");
@@ -94,6 +95,7 @@ public static class JobsEndpoints
             JobId = job.Id,
             CorrelationId = correlationId.ToString(),
             SourceUrl = job.SourceUrl,
+            SourcePath = (string?)null,
             TargetFormat = job.TargetFormat
         }, ct);
 
@@ -193,6 +195,130 @@ public static class JobsEndpoints
 
         var stats = await statsService.GetStatsAsync(user.GetUserId(), from, to, mode, ct);
         return Results.Ok(stats);
+    }
+
+    /// <summary>
+    /// Создаёт задачу из загруженного файла (multipart/form-data: поле file + targetFormat).
+    /// Файл сохраняется в общий каталог (Storage:UploadsDirectory; в production — volume uploads),
+    /// доступный воркеру по тому же пути.
+    /// </summary>
+    private static async Task<IResult> CreateJobFromUploadAsync(
+        HttpRequest request,
+        JobsDbContext db,
+        IPublishEndpoint publishEndpoint,
+        IOptions<StorageOptions> storage,
+        JobMetrics metrics,
+        ClaimsPrincipal user,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        if (!request.HasFormContentType)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["file"] = ["Request must be multipart/form-data with a 'file' field."]
+            });
+        }
+
+        var form = await request.ReadFormAsync(ct);
+        var file = form.Files.GetFile("file");
+        var targetFormat = form["targetFormat"].ToString().Trim();
+
+        if (file is null || file.Length == 0)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["file"] = ["A non-empty file is required."]
+            });
+        }
+
+        if (!MediaFormats.IsSupported(targetFormat))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["targetFormat"] = [$"Unsupported target format '{targetFormat}'. Supported: {string.Join(", ", MediaFormats.Supported)}."]
+            });
+        }
+
+        var options = storage.Value;
+        if (file.Length > options.MaxUploadBytes)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: "File too large",
+                detail: $"Maximum upload size is {options.MaxUploadBytes / (1024 * 1024)} MB.");
+        }
+
+        var userId = user.GetUserId();
+        var jobId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        // Безопасное имя: только имя файла, без путей.
+        var safeName = Path.GetFileName(file.FileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            safeName = "input";
+        }
+
+        var uploadsRoot = Path.GetFullPath(options.UploadsDirectory);
+        var jobDirectory = Path.Combine(uploadsRoot, jobId.ToString("N"));
+        Directory.CreateDirectory(jobDirectory);
+        var storedPath = Path.Combine(jobDirectory, safeName);
+
+        await using (var stream = File.Create(storedPath))
+        {
+            await file.CopyToAsync(stream, ct);
+        }
+
+        var job = new Job
+        {
+            Id = jobId,
+            UserId = userId,
+            SourceUrl = $"upload://{safeName}",
+            TargetFormat = targetFormat.ToLowerInvariant(),
+            Status = JobStatus.Pending,
+            Attempts = 0,
+            CreatedAt = now,
+            LastUpdated = now
+        };
+
+        var correlationId = Guid.NewGuid();
+
+        db.Jobs.Add(job);
+        db.JobEvents.Add(new JobEvent
+        {
+            Id = Guid.NewGuid(),
+            JobId = job.Id,
+            EventName = "JobCreated",
+            Message = $"Uploaded file '{safeName}' queued for processing. CorrelationId={correlationId}.",
+            Timestamp = DateTimeOffset.UtcNow
+        });
+
+        await publishEndpoint.Publish<ProcessMediaCommand>(new
+        {
+            JobId = job.Id,
+            CorrelationId = correlationId.ToString(),
+            SourceUrl = job.SourceUrl,
+            SourcePath = storedPath,
+            TargetFormat = job.TargetFormat
+        }, ct);
+
+        await db.SaveChangesAsync(ct);
+
+        using (logger.BeginScope(new Dictionary<string, object>
+               {
+                   ["CorrelationId"] = correlationId,
+                   ["JobId"] = job.Id,
+                   ["UserId"] = userId
+               }))
+        {
+            logger.LogInformation(
+                "Job {JobId} created from uploaded file {FileName} by user {UserId}",
+                job.Id, safeName, userId);
+        }
+
+        metrics.JobCreated();
+
+        return Results.Created($"/api/jobs/{job.Id}", ToResponse(job));
     }
 
     /// <summary>

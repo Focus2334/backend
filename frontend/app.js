@@ -191,6 +191,7 @@
         const authed = !!state.token;
         $("btn-logout").disabled = !authed;
         $("btn-create").disabled = !authed;
+        $("btn-upload").disabled = !authed;
         $("btn-refresh").disabled = !authed;
 
         const badge = $("user-badge");
@@ -221,6 +222,46 @@
         } catch (e) {
             setStatus("job-status", "Ошибка создания: " + e.message, "error");
             log("POST /api/jobs FAILED → " + e.message, "e");
+        }
+    }
+
+    // Загрузка своего файла: multipart/form-data (file + targetFormat).
+    async function uploadAndConvert() {
+        if (!state.token) return;
+        const input = $("job-file");
+        if (!input.files || input.files.length === 0) {
+            setStatus("job-status", "Выберите файл для загрузки", "error");
+            return;
+        }
+        const file = input.files[0];
+        const targetFormat = $("job-format").value;
+
+        const form = new FormData();
+        form.append("file", file);
+        form.append("targetFormat", targetFormat);
+
+        setStatus("job-status", `Загрузка ${file.name} (${(file.size / 1048576).toFixed(1)} МБ)…`);
+        try {
+            const res = await fetch(`${CONFIG.manager}/api/jobs/upload`, {
+                method: "POST",
+                headers: { Authorization: "Bearer " + state.token },
+                body: form
+            });
+            if (!res.ok) {
+                let detail = res.statusText;
+                try { detail = describeProblem(await res.json()) || detail; } catch { /* ignore */ }
+                throw new Error(`${res.status} ${detail}`);
+            }
+            const job = await res.json();
+            setStatus("job-status", `Задача создана: ${job.id} (${job.status})`, "ok");
+            log(`POST /api/jobs/upload (${file.name}) → ${job.id}`, "o");
+            input.value = "";
+            await refreshJobs();
+            subscribeToJob(job.id);
+            await refreshStats();
+        } catch (e) {
+            setStatus("job-status", "Ошибка загрузки: " + e.message, "error");
+            log("POST /api/jobs/upload FAILED → " + e.message, "e");
         }
     }
 
@@ -448,6 +489,7 @@
         $("btn-login").addEventListener("click", login);
         $("btn-logout").addEventListener("click", logout);
         $("btn-create").addEventListener("click", createJob);
+        $("btn-upload").addEventListener("click", uploadAndConvert);
         $("btn-refresh").addEventListener("click", () => { refreshJobs(); refreshStats(); });
         $("btn-clear-log").addEventListener("click", () => ($("log").innerHTML = ""));
 

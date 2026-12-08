@@ -112,9 +112,13 @@ services:
       Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
       # Каталог результатов конвертации (общий volume worker-output) для GET /api/jobs/{id}/result.
       Storage__OutputDirectory: /data/output
+      # Каталог загруженных файлов (общий volume uploads) для POST /api/jobs/upload.
+      Storage__UploadsDirectory: /data/uploads
     volumes:
       # Тот же volume, куда воркер пишет результат (только чтение).
       - worker-output:/data/output:ro
+      # Общий volume загрузок: manager пишет, воркер читает.
+      - uploads:/data/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -146,6 +150,8 @@ services:
       Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
     volumes:
       - worker-output:/data/output
+      # Общий volume загрузок: воркер читает файлы, сохранённые manager'ом.
+      - uploads:/data/uploads:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -268,6 +274,7 @@ volumes:
   postgres-data:
   rabbitmq-data:
   worker-output:
+  uploads:
   caddy-data:
   caddy-config:
   elasticsearch-data:
