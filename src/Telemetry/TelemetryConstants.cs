@@ -12,6 +12,12 @@ public static class TelemetryConstants
     /// <summary>Имя ActivitySource MassTransit (для сквозной трассировки через RabbitMQ).</summary>
     public const string MassTransitSource = "MassTransit";
 
+    /// <summary>Имя ActivitySource собственных SignalR-спанов (подписка/отправка уведомлений).</summary>
+    public const string SignalRSource = "CloudMediaVortex.SignalR";
+
+    /// <summary>Имя Meter MassTransit (метрики шины: receive/consume/publish).</summary>
+    public const string MassTransitMeter = "MassTransit";
+
     public const string CorrelationIdProperty = "CorrelationId";
     public const string UserIdProperty = "UserId";
 

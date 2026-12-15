@@ -57,10 +57,10 @@ public class ProcessMediaConsumer(
         var attempts = jobInfo.Attempts;
 
         using (logger.BeginScope(new Dictionary<string, object>
-               {
-                   ["CorrelationId"] = msg.CorrelationId,
-                   ["JobId"] = msg.JobId
-               }))
+        {
+            ["CorrelationId"] = msg.CorrelationId,
+            ["JobId"] = msg.JobId
+        }))
         {
             logger.LogInformation(
                 "Job {JobId} leased, processing started (attempt {Attempt}/{MaxAttempts})",

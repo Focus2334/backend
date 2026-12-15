@@ -1,6 +1,6 @@
 using MassTransit;
-using Microsoft.EntityFrameworkCore;
 using MediaManagerService.Infrastructure.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace MediaManagerService.Infrastructure;
 

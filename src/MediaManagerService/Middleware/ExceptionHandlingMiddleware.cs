@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Serilog.Context;
 
 namespace MediaManagerService.Middleware;
@@ -33,7 +34,7 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentType = "application/problem+json";
 
-            await context.Response.WriteAsJsonAsync(new
+            var payload = JsonSerializer.Serialize(new
             {
                 type = "https://httpstatuses.com/500",
                 title = "An unexpected error occurred.",
@@ -41,6 +42,8 @@ public class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Exception
                 detail = "The request could not be processed. Please try again later.",
                 traceId
             });
+
+            await context.Response.WriteAsync(payload);
         }
     }
 }

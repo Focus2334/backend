@@ -1,11 +1,12 @@
-using CloudMediaVortex.Telemetry;
 using System.Text;
+using System.Threading.RateLimiting;
+using CloudMediaVortex.Telemetry;
+using CloudMediaVortex.Telemetry.HealthChecks;
 using IdentityService.Api;
 using IdentityService.Infrastructure;
 using IdentityService.Security;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.OpenApi;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -58,6 +59,23 @@ try
         });
     builder.Services.AddAuthorization();
 
+    // Rate limiting для эндпоинтов аутентификации (защита от перебора паролей).
+    var rateLimit = builder.Configuration.GetSection(RateLimitingOptions.SectionName).Get<RateLimitingOptions>()
+        ?? new RateLimitingOptions();
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.AddPolicy("auth", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimit.PermitLimit,
+                Window = TimeSpan.FromSeconds(rateLimit.WindowSeconds),
+                QueueLimit = 0,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+            }));
+    });
+
     // CORS для демонстрационного фронтенда (frontend/).
     // Источники задаются в Cors:AllowedOrigins; "*" или пустой список — разрешить любой
     // источник (удобно для локального демо; в production перечислите конкретные origin'ы).
@@ -79,6 +97,9 @@ try
 
     // Телеметрия (ТЗ п.6): трейсы (OTLP→Jaeger), метрики (Prometheus /metrics), обогащение логов.
     builder.AddCloudMediaVortexTelemetry("IdentityService");
+
+    // Readiness: проверка доступности PostgreSQL (тег "ready").
+    builder.Services.AddCloudMediaVortexReadiness(builder.Configuration, includeRabbitMq: false);
 
     // RFC 7807 Problem Details для необработанных исключений (ТЗ, п.7).
     builder.Services.AddProblemDetails();
@@ -163,12 +184,14 @@ try
 
     app.UseAuthentication();
     app.UseAuthorization();
+    app.UseRateLimiter();
 
     app.UseCloudMediaVortexTelemetry();
 
     app.MapAuthEndpoints();
     app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "IdentityService" }))
         .WithName("Health");
+    app.MapReadinessHealth("IdentityService");
 
     app.Run();
 }

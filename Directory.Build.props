@@ -1,0 +1,19 @@
+<Project>
+
+  <!--
+    Единые настройки качества для всех проектов решения.
+    Стиль кода проверяется отдельно через dotnet format в CI.
+    Анализаторы .NET (CAxxxx) включены, предупреждения повышены до ошибок.
+  -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <AnalysisLevel>latest</AnalysisLevel>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+</Project>

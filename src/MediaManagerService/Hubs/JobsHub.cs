@@ -1,3 +1,4 @@
+using CloudMediaVortex.Telemetry;
 using MediaManagerService.Infrastructure;
 using MediaManagerService.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -16,6 +17,9 @@ public class JobsHub(JobsDbContext db) : Hub
 {
     public async Task SubscribeToJob(string jobId)
     {
+        using var activity = SignalRTelemetry.Source.StartActivity("signalr.subscribe");
+        activity?.SetTag("job.id", jobId);
+
         if (!Guid.TryParse(jobId, out var id))
         {
             throw new HubException("Invalid job id.");
@@ -23,6 +27,7 @@ public class JobsHub(JobsDbContext db) : Hub
 
         var principal = Context.User ?? throw new HubException("Authentication required.");
         var userId = principal.GetUserId();
+        activity?.SetTag("user.id", userId);
 
         var ownsJob = await db.Jobs
             .AsNoTracking()
@@ -37,8 +42,13 @@ public class JobsHub(JobsDbContext db) : Hub
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(jobId));
     }
 
-    public Task UnsubscribeFromJob(string jobId) =>
-        Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(jobId));
+    public async Task UnsubscribeFromJob(string jobId)
+    {
+        using var activity = SignalRTelemetry.Source.StartActivity("signalr.unsubscribe");
+        activity?.SetTag("job.id", jobId);
+
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(jobId));
+    }
 
     public static string GroupName(string jobId) => $"job-{jobId}";
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <!-- Исключаем тестовые сборки, сгенерированный код (EF-миграции/Designer)
+               и точки входа Program, чтобы метрика отражала бизнес-логику. -->
+          <Exclude>[CloudMediaVortex.Tests]*,[CloudMediaVortex.IntegrationTests]*,[IdentityService]IdentityService.Migrations.*,[MediaManagerService]MediaManagerService.Migrations.*,[IdentityService]Program,[MediaManagerService]Program,[MediaWorkerService]Program</Exclude>
+          <ExcludeByAttribute>GeneratedCodeAttribute,ExcludeFromCodeCoverageAttribute</ExcludeByAttribute>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

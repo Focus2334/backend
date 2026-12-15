@@ -26,6 +26,38 @@ dotnet build
 
 Ожидаемо: 0 ошибок, 0 предупреждений. Тесты: `dotnet test`.
 
+### 1.1. Качество кода и локальные команды
+
+В репозитории настроены единые правила качества:
+
+- [`Directory.Build.props`](Directory.Build.props) — `Nullable`, анализаторы .NET и **warnings-as-errors** (сборка падает на предупреждениях).
+- [`.editorconfig`](.editorconfig) — стиль C#; EF-миграции помечены как сгенерированный код (не форматируются и не анализируются).
+- `dotnet format --verify-no-changes` — проверка форматирования; используется в CI как lint.
+- [`global.json`](global.json) — фиксация .NET SDK 10.
+- [`Makefile`](Makefile) — типовые команды: `make build`, `make test`, `make lint`, `make infra-up`, `make run-manager` и др.
+
+Уязвимые транзитивные зависимости закрываются явными pin'ами (например, `Microsoft.Bcl.Cryptography` в прикладных проектах); в CI добавлена проверка `dotnet list package --vulnerable`.
+
+### 1.2. Тестирование и покрытие
+
+- **Unit-тесты** (`tests/CloudMediaVortex.Tests`): валидация форматов, хэширование паролей, выпуск JWT, статистика задач, claim'ы, exception-middleware, health-проверки, лимиты обработки, имитация ffmpeg.
+- **Интеграционные тесты** (`tests/CloudMediaVortex.IntegrationTests`): `WebApplicationFactory` + Testcontainers (реальные PostgreSQL и RabbitMQ) — REST-эндпоинты Identity/Manager, публикация/потребление RabbitMQ, lease/идемпотентность на БД. При отсутствии Docker тесты автоматически пропускаются.
+
+```bat
+dotnet test                                         :: все тесты
+dotnet test tests\CloudMediaVortex.Tests            :: только unit
+dotnet test tests\CloudMediaVortex.IntegrationTests :: только интеграционные (нужен Docker)
+```
+
+Покрытие unit-тестами (исключая EF-миграции и `Program`, см. [`coverlet.runsettings`](coverlet.runsettings)):
+
+```bat
+dotnet test tests\CloudMediaVortex.Tests -c Release ^
+  --collect:"XPlat Code Coverage" --settings coverlet.runsettings --results-directory TestResults\unit
+```
+
+Ключевая бизнес-логика (валидация форматов `MediaFormats`, `PasswordHasher`, `JwtTokenService`, `JobStatsService`, `ClaimsPrincipalExtensions`, `ExceptionHandlingMiddleware`, `JobProcessingLimits`) покрыта на ~100%; инфраструктурные классы (эндпоинты, консьюмеры, хабы, сборщики метрик) проверяются интеграционными тестами.
+
 ## 2. Запуск инфраструктуры
 
 ```bat
@@ -346,8 +378,9 @@ ffprobe -v error -show_entries format=format_name,duration,size ^
 ### 7.3. Prometheus (метрики)
 
 - Бизнес-метрики: `jobs_created_total`, `jobs_completed_total`, `jobs_failed_total`, `job_processing_duration_seconds`, gauge `tasks_pending_total` / `tasks_processing_total`.
+- Очереди: gauge `rabbitmq_queue_messages{queue="..."}` (при заданном `Telemetry:RabbitMq:ManagementUri`) + метрики шины MassTransit.
 - Стандартные: `http_server_request_duration_*`, `dotnet_*` (GC, куча, потоки), `process_*`.
-- Примеры запросов в Prometheus: `tasks_pending_total`, `rate(jobs_completed_total[5m])`.
+- Примеры запросов в Prometheus: `tasks_pending_total`, `rate(jobs_completed_total[5m])`, `rabbitmq_queue_messages`.
 
 ### 7.4. Kibana (логи)
 
@@ -356,6 +389,14 @@ ffprobe -v error -show_entries format=format_name,duration,size ^
 3. Логи содержат `TraceId`, `SpanId`, `CorrelationId`, `UserId`, `service.name` — можно искать по одному CorrelationId.
 
 > В локальной среде отправка логов в Elasticsearch включена (`appsettings.Development.json` → `Telemetry:Elasticsearch:Enabled=true`). Управление: `Telemetry:Enabled`, `Telemetry:PrometheusEnabled`, `Telemetry:Elasticsearch:Enabled` в `appsettings.json`.
+
+### 7.5. Health/readiness, метрики очередей и rate limiting
+
+- **Liveness:** `GET /health` — тривиальная проверка «процесс жив» (все сервисы).
+- **Readiness:** `GET /health/ready` — проверяет зависимости (тег `ready`): PostgreSQL во всех сервисах и дополнительно RabbitMQ в Manager и Worker. Ответ — JSON со статусом и списком проверок; HTTP `200` при доступных зависимостях, `503` — при недоступных.
+- **Метрики очередей:** при заданном `Telemetry:RabbitMq:ManagementUri` публикуется gauge `rabbitmq_queue_messages{queue="..."}` (значение берётся из RabbitMQ Management API). В `appsettings.Development.json` Manager/Worker он указывает на <http://localhost:15673>.
+- **Rate limiting:** `POST /api/auth/register` и `/login` ограничены fixed-window лимитом на IP (секция `RateLimiting:Auth`: `PermitLimit`, `WindowSeconds`); при превышении — `429 Too Many Requests`.
+- **Трассировки SignalR:** подписка на задачу и отправка уведомления оборачиваются в спаны (`CloudMediaVortex.SignalR`), видимые в Jaeger.
 
 ## 8. Демонстрационный фронтенд
 
@@ -411,6 +452,7 @@ docker compose down -v   :: остановить и удалить данные 
 | GET /api/jobs | история своих задач (Bearer) |
 | GET /api/jobs/stats | агрегированная статистика своих задач (Bearer) |
 | GET /health | liveness (все сервисы) |
+| GET /health/ready | readiness: PostgreSQL (+ RabbitMQ для Manager/Worker) |
 | Демо-фронтенд | http://localhost:5000/ (Development; исходники — `frontend/`) |
 | Swagger UI | http://localhost:5001/swagger, http://localhost:5000/swagger (Development) |
 | OpenAPI | http://localhost:5001/openapi/v1.json, http://localhost:5000/openapi/v1.json (Development) |

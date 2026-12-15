@@ -1,5 +1,5 @@
-using Microsoft.EntityFrameworkCore;
 using MediaWorkerService.Infrastructure.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace MediaWorkerService.Infrastructure;
 

@@ -1,5 +1,5 @@
 using CloudMediaVortex.Telemetry;
-using Contracts;
+using CloudMediaVortex.Telemetry.HealthChecks;
 using MassTransit;
 using MediaWorkerService.Infrastructure;
 using MediaWorkerService.MediaProcessing;
@@ -43,6 +43,12 @@ try
     // Телеметрия (ТЗ п.6): трейсы (OTLP→Jaeger), метрики (Prometheus /metrics), обогащение логов.
     builder.AddCloudMediaVortexTelemetry("MediaWorkerService");
 
+    // Readiness: PostgreSQL + RabbitMQ (тег "ready").
+    builder.Services.AddCloudMediaVortexReadiness(builder.Configuration, includeRabbitMq: true);
+
+    // Метрики длины очередей RabbitMQ (opt-in через Telemetry:RabbitMq:ManagementUri).
+    builder.AddCloudMediaVortexQueueMetrics();
+
     // MassTransit + RabbitMQ.
     builder.Services.AddMassTransit(x =>
     {
@@ -78,6 +84,7 @@ try
 
     app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "MediaWorkerService" }))
         .WithName("Health");
+    app.MapReadinessHealth("MediaWorkerService");
 
     app.Run();
 }

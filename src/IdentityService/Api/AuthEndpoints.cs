@@ -18,8 +18,8 @@ public static class AuthEndpoints
     {
         var group = app.MapGroup("/api/auth").WithTags("Auth");
 
-        group.MapPost("/register", RegisterAsync).WithName("Register");
-        group.MapPost("/login", LoginAsync).WithName("Login");
+        group.MapPost("/register", RegisterAsync).WithName("Register").RequireRateLimiting("auth");
+        group.MapPost("/login", LoginAsync).WithName("Login").RequireRateLimiting("auth");
         group.MapGet("/me", Me).RequireAuthorization().WithName("Me");
 
         return app;

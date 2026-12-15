@@ -1,19 +1,18 @@
-using CloudMediaVortex.Telemetry;
-using MediaManagerService.Statistics;
-using MediaManagerService.Telemetry;
 using System.Text;
-using Contracts;
+using CloudMediaVortex.Telemetry;
+using CloudMediaVortex.Telemetry.HealthChecks;
 using MassTransit;
 using MediaManagerService.Api;
 using MediaManagerService.Hubs;
 using MediaManagerService.Infrastructure;
-using MediaManagerService.Middleware;
 using MediaManagerService.Messaging;
+using MediaManagerService.Middleware;
 using MediaManagerService.Security;
+using MediaManagerService.Statistics;
+using MediaManagerService.Telemetry;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.OpenApi;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
@@ -105,6 +104,12 @@ try
 
     // Телеметрия (ТЗ п.6): трейсы (OTLP→Jaeger), метрики (Prometheus /metrics), обогащение логов.
     builder.AddCloudMediaVortexTelemetry("MediaManagerService");
+
+    // Readiness: PostgreSQL + RabbitMQ (тег "ready").
+    builder.Services.AddCloudMediaVortexReadiness(builder.Configuration, includeRabbitMq: true);
+
+    // Метрики длины очередей RabbitMQ (opt-in через Telemetry:RabbitMq:ManagementUri).
+    builder.AddCloudMediaVortexQueueMetrics();
 
     // Бизнес-метрики задач + gauge текущего числа задач в Pending/Processing.
     builder.Services.AddSingleton<JobMetrics>();
@@ -262,6 +267,7 @@ try
 
     app.MapGet("/health", () => Results.Ok(new { status = "Healthy", service = "MediaManagerService" }))
         .WithName("Health");
+    app.MapReadinessHealth("MediaManagerService");
 
     app.Run();
 }

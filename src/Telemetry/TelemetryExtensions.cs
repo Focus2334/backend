@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry;
 using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -34,6 +33,7 @@ public static class TelemetryExtensions
                 tracing
                     .AddSource(TelemetryConstants.Name)
                     .AddSource(TelemetryConstants.MassTransitSource)
+                    .AddSource(TelemetryConstants.SignalRSource)
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddEntityFrameworkCoreInstrumentation();
@@ -51,6 +51,7 @@ public static class TelemetryExtensions
             {
                 metrics
                     .AddMeter(TelemetryConstants.Name)
+                    .AddMeter(TelemetryConstants.MassTransitMeter)
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation();

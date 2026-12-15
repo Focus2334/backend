@@ -1,5 +1,5 @@
-using CloudMediaVortex.Telemetry;
 using System.Security.Claims;
+using CloudMediaVortex.Telemetry;
 using Contracts;
 using MassTransit;
 using MediaManagerService.Infrastructure;
@@ -102,11 +102,11 @@ public static class JobsEndpoints
         await db.SaveChangesAsync(ct);
 
         using (logger.BeginScope(new Dictionary<string, object>
-               {
-                   ["CorrelationId"] = correlationId,
-                   ["JobId"] = job.Id,
-                   ["UserId"] = userId
-               }))
+        {
+            ["CorrelationId"] = correlationId,
+            ["JobId"] = job.Id,
+            ["UserId"] = userId
+        }))
         {
             logger.LogInformation("Job {JobId} created by user {UserId} and queued in outbox", job.Id, userId);
         }
@@ -305,11 +305,11 @@ public static class JobsEndpoints
         await db.SaveChangesAsync(ct);
 
         using (logger.BeginScope(new Dictionary<string, object>
-               {
-                   ["CorrelationId"] = correlationId,
-                   ["JobId"] = job.Id,
-                   ["UserId"] = userId
-               }))
+        {
+            ["CorrelationId"] = correlationId,
+            ["JobId"] = job.Id,
+            ["UserId"] = userId
+        }))
         {
             logger.LogInformation(
                 "Job {JobId} created from uploaded file {FileName} by user {UserId}",

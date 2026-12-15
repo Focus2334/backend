@@ -80,9 +80,15 @@ public class JobCompletionConsumer(
             metrics.JobFailed();
         }
 
-        await hubContext.Clients
-            .Group(JobsHub.GroupName(jobId.ToString()))
-            .SendAsync("JobStatusChanged", new JobStatusChanged(jobId, finalStatus.ToString(), message), ct);
+        using (var activity = SignalRTelemetry.Source.StartActivity("signalr.notify"))
+        {
+            activity?.SetTag("job.id", jobId);
+            activity?.SetTag("job.status", finalStatus.ToString());
+
+            await hubContext.Clients
+                .Group(JobsHub.GroupName(jobId.ToString()))
+                .SendAsync("JobStatusChanged", new JobStatusChanged(jobId, finalStatus.ToString(), message), ct);
+        }
 
         logger.LogInformation(
             "Job {JobId} transitioned to {Status} (CorrelationId={CorrelationId})",

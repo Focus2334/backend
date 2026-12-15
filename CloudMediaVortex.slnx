@@ -8,5 +8,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CloudMediaVortex.Tests/CloudMediaVortex.Tests.csproj" />
+    <Project Path="tests/CloudMediaVortex.IntegrationTests/CloudMediaVortex.IntegrationTests.csproj" />
   </Folder>
 </Solution>

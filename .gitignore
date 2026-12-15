@@ -24,3 +24,11 @@ logs/
 
 ## Docker volumes / secrets
 .env
+
+## CloudMediaVortex artifacts
+src/MediaWorkerService/output/
+uploads/
+**/TestResults/
+coverage*.xml
+coverage*.json
+k8s/**/secret.local.yaml
