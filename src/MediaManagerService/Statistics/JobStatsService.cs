@@ -53,7 +53,8 @@ public sealed class JobStatsService(JobsDbContext db)
         var processing = Count(JobStatus.Processing);
         var completed = Count(JobStatus.Completed);
         var failed = Count(JobStatus.Failed);
-        var total = pending + processing + completed + failed;
+        var cancelled = Count(JobStatus.Cancelled);
+        var total = pending + processing + completed + failed + cancelled;
 
         var finished = completed + failed;
         var successRate = finished == 0 ? 0d : Math.Round((double)completed / finished, 4);
@@ -122,7 +123,7 @@ public sealed class JobStatsService(JobsDbContext db)
             .MaxAsync(ct);
 
         return new JobStatsResponse(
-            new JobStatsTotals(total, pending, processing, completed, failed),
+            new JobStatsTotals(total, pending, processing, completed, failed, cancelled),
             successRate,
             avgProcessingSeconds,
             byFormat,

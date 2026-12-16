@@ -4,7 +4,7 @@
 
 SERVICE ?= MediaWorkerService
 
-.PHONY: help build test integration-test coverage format lint infra-up infra-down run-identity run-manager run-worker docker-build smoke
+.PHONY: help build test integration-test coverage format lint infra-up infra-down run-identity run-manager run-worker docker-build smoke k8s-up k8s-down k8s-apply k8s-validate
 
 help: ## Показать список команд
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -47,3 +47,15 @@ integration-test: ## Интеграционные тесты (Testcontainers; т
 
 coverage: ## Покрытие unit-тестами (cobertura в TestResults/unit)
 	dotnet test tests/CloudMediaVortex.Tests -c Release --collect:"XPlat Code Coverage" --settings coverlet.runsettings --results-directory TestResults/unit
+
+k8s-up: ## Развернуть стек в minikube (сборка образов + apply)
+	pwsh -File k8s/minikube-deploy.ps1
+
+k8s-down: ## Удалить стек из minikube
+	kubectl delete -k k8s/overlays/minikube --ignore-not-found
+
+k8s-apply: ## Применить манифесты в текущий кластер
+	kubectl apply -k k8s/overlays/minikube
+
+k8s-validate: ## Отрендерить kustomize (проверка манифестов)
+	kubectl kustomize k8s/overlays/minikube > /dev/null && kubectl kustomize k8s/overlays/cloud > /dev/null && echo "kustomize OK"

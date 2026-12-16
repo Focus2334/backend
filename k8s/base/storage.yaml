@@ -1,0 +1,14 @@
+# Общий том для результатов конвертации (output) и загрузок (uploads).
+# Manager и Worker монтируют его в /data; на однонодовом minikube достаточно
+# accessMode ReadWriteOnce. Для многонодового кластера используйте RWX
+# (NFS / облачный файловый том) — см. k8s/README.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cmv-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

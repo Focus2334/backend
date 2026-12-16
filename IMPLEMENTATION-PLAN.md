@@ -98,18 +98,13 @@
 **Цель:** закрыть «K8s манифесты», «деплой minikube», «K8s Secrets», probes.
 
 ### Задачи
-- [ ] `k8s/base/`:
-  - `namespace.yaml`, `configmap.yaml` (не-секретные env), `secret.yaml` (шаблон, реальные значения — не в git),
-  - `postgres-statefulset.yaml` + `postgres-svc.yaml` + `postgres-pvc.yaml`,
-  - `rabbitmq-statefulset.yaml` + `rabbitmq-svc.yaml`,
-  - `identity-deployment.yaml`, `manager-deployment.yaml`, `worker-deployment.yaml` (+ `Services`),
-  - `ingress.yaml` (nginx, host `cmv.local`; WebSocket `/hubs/jobs`),
-  - `kustomization.yaml`.
-- [ ] В Deployment'ах: `envFrom` (`configMapRef` + `secretRef`), `livenessProbe` `/health`, `readinessProbe` `/health/ready`, `resources.requests/limits`, общие PVC для `output`/`uploads` (manager RW, worker RW, manager read-only для result).
-- [ ] `k8s/overlays/minikube/kustomization.yaml`: локальные образы (`imagePullPolicy: Never`), реплики, ingress host, `kubectl port-forward` при необходимости.
-- [ ] `k8s/overlays/yandex/` (опц.): образы из `cr.yandex`, `Service type=LoadBalancer`.
-- [ ] Скрипты `k8s/minikube-deploy.ps1` + Makefile-цели `k8s-up`, `k8s-down`, `k8s-images`, `k8s-apply`.
-- [ ] Секреты K8s: `jwt-signing-key`, `postgres-password`, `rabbitmq-password` (создание из env, не хранить в git).
+- [x] `k8s/base/`: [`namespace`](k8s/base/namespace.yaml), [`configmap`](k8s/base/configmap.yaml), [`secret`](k8s/base/secret.yaml) (шаблон), [`storage`](k8s/base/storage.yaml) (общий PVC), [`postgres`](k8s/base/postgres.yaml) (StatefulSet), [`rabbitmq`](k8s/base/rabbitmq.yaml) (StatefulSet), [`identity`](k8s/base/identity.yaml)/[`manager`](k8s/base/manager.yaml)/[`worker`](k8s/base/worker.yaml) (Deployment+Service), [`ingress`](k8s/base/ingress.yaml), [`kustomization`](k8s/base/kustomization.yaml).
+- [x] В Deployment'ах: `envFrom` (`configMapRef` + точечные `secretKeyRef`), `livenessProbe` `/health`, `readinessProbe` `/health/ready`, `resources.requests/limits`, общий PVC `cmv-data` для `output`/`uploads`, init-контейнеры ожидания зависимостей.
+- [x] [`overlays/minikube`](k8s/overlays/minikube/kustomization.yaml): локальные образы (`imagePullPolicy: Never`).
+- [x] [`overlays/cloud`](k8s/overlays/cloud/kustomization.yaml): образы `cr.yandex/<registry-id>`, host ingress. Облачный деплой через Compose ([`deploy/`](deploy/)) сохранён.
+- [x] Скрипт [`k8s/minikube-deploy.ps1`](k8s/minikube-deploy.ps1) + Makefile-цели `k8s-up`, `k8s-down`, `k8s-apply`, `k8s-validate`.
+- [x] Секреты K8s: `JWT_SIGNING_KEY`, `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, строки подключения — шаблон в git, реальные значения через `kubectl create secret` / `secret.local.yaml` (gitignored).
+- [x] Опциональный стек наблюдаемости ([`k8s/observability`](k8s/observability/kustomization.yaml)): Jaeger + Prometheus.
 
 ### Критерии готовности
 - `kubectl apply -k k8s/overlays/minikube` поднимает весь стек; все Pod `Ready`.
@@ -123,16 +118,11 @@
 **Цель:** закрыть «CI: build/test/lint/стат. анализ на каждый PR» и «CD: build → push → apply».
 
 ### Задачи
-- [ ] `.github/workflows/ci.yml` (PR + push в main):
-  - `actions/checkout`, `actions/setup-dotnet` (10.x), кэш NuGet;
-  - `dotnet restore` → `dotnet build -c Release -warnaserror` → `dotnet format --verify-no-changes` (lint);
-  - `dotnet test` (unit + integration; Testcontainers использует Docker раннера) с покрытием;
-  - загрузка артефакта `coverage`; проверка порога ≥60%;
-  - `dotnet list package --vulnerable --include-transitive` (стат. анализ зависимостей).
-- [ ] `.github/workflows/docker.yml` (main / теги): `docker/build-push-action` — сборка 3 образов, push в GHCR (`ghcr.io/focus2334/…`) с тегами `sha` и `latest`.
-- [ ] `.github/workflows/deploy.yml` (main, опц.): job деплоя — self-hosted runner с minikube **или** `kubeconfig` из секрета → `kustomize build | kubectl apply -f -` → `kubectl rollout status`.
-- [ ] GitHub Secrets: `JWT_SIGNING_KEY`, `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD`, `KUBE_CONFIG` (+ `REGISTRY` при пуше в Yandex).
-- [ ] Бейдж статуса CI в `README.md`.
+- [x] [`ci.yml`](.github/workflows/ci.yml) (PR + push в main): checkout → setup-dotnet 10 → кэш NuGet → `restore` → `build -c Release` (warnings-as-errors) → `dotnet format --verify-no-changes` (lint) → unit + coverage → проверка порога ≥60% ([`scripts/check-coverage.ps1`](scripts/check-coverage.ps1)) → integration (Testcontainers) → артефакт coverage → `dotnet list package --vulnerable --include-transitive`.
+- [x] [`docker.yml`](.github/workflows/docker.yml) (main / теги `v*`): `docker/build-push-action` — сборка 3 образов, push в GHCR с тегами `sha` и `latest` (owner в нижнем регистре).
+- [x] [`deploy.yml`](.github/workflows/deploy.yml) (вручную / тег `deploy-*`): `kubectl apply -k k8s/<overlay>` → `kubectl rollout status`.
+- [x] GitHub Secrets: `KUBE_CONFIG` (base64 kubeconfig); образы — `GITHUB_TOKEN`.
+- [x] Бейдж статуса CI в `README.md`; [`dependabot.yml`](.github/dependabot.yml) (nuget/docker/actions).
 
 ### Критерии готовности
 - PR → зелёный CI (build+lint+test+coverage).
@@ -146,10 +136,10 @@
 **Цель:** дополнить REST до полного CRUD и задокументировать топологию RabbitMQ.
 
 ### Задачи
-- [ ] `PATCH /api/jobs/{id}` — смена `targetFormat` (только `Pending`) и/или отмена (`status → Cancelled`) с уведомлением через SignalR.
-- [ ] `DELETE /api/jobs/{id}` — удаление своей задачи (и её `job_events`); запрет удаления в `Processing`.
-- [ ] Обновить [`JobDtos`](src/MediaManagerService/Api/JobDtos.cs), [`JobsEndpoints`](src/MediaManagerService/Api/JobsEndpoints.cs), [`JobsHub`](src/MediaManagerService/Hubs/JobsHub.cs), тесты.
-- [ ] `README.md`: раздел «Топология RabbitMQ» — exchange `Contracts:*` (fanout) → очереди `media-processing-worker`, `media-processing-manager`; DLQ `*_error`; политика Retry (3×2с).
+- [x] [`PATCH /api/jobs/{id}`](src/MediaManagerService/Api/JobsEndpoints.cs) — смена `targetFormat` и/или отмена (`status → Cancelled`), только для `Pending`; уведомление через SignalR при отмене.
+- [x] [`DELETE /api/jobs/{id}`](src/MediaManagerService/Api/JobsEndpoints.cs) — удаление своей задачи вместе с `job_events`; запрет удаления в `Processing`.
+- [x] Обновлены [`JobDtos`](src/MediaManagerService/Api/JobDtos.cs) (`UpdateJobRequest`, `Cancelled` в `JobStatsTotals`), [`JobStatus`](src/MediaManagerService/Infrastructure/Models/JobStatus.cs), [`JobStatsService`](src/MediaManagerService/Statistics/JobStatsService.cs), тесты (unit + integration).
+- [x] `README.md`: раздел [11 «Топология RabbitMQ»](README.md) (exchange/queue/DLQ/Retry) и [5.10 «Обновление и удаление задачи»](README.md); обновлена сводка эндпоинтов.
 
 ### Критерии готовности
 - Полный CRUD; новые эндпоинты покрыты тестами; топология описана в README.

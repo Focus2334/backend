@@ -7,6 +7,11 @@ public record CreateJobRequest(
     [property: Required, MaxLength(2048)] string SourceUrl,
     [property: Required, MaxLength(20)] string TargetFormat);
 
+/// <summary>Запрос на частичное обновление задачи (PATCH /api/jobs/{id}).</summary>
+public record UpdateJobRequest(
+    [property: MaxLength(20)] string? TargetFormat,
+    bool? Cancel);
+
 /// <summary>Ответ с состоянием задачи.</summary>
 public record JobResponse(
     Guid Id,
@@ -24,7 +29,7 @@ public record JobResponse(
 public record JobStatusChanged(Guid JobId, string Status, string? Message);
 
 /// <summary>Распределение задач по статусам.</summary>
-public record JobStatsTotals(int Total, int Pending, int Processing, int Completed, int Failed);
+public record JobStatsTotals(int Total, int Pending, int Processing, int Completed, int Failed, int Cancelled);
 
 /// <summary>Срез статистики по целевому формату.</summary>
 public record JobStatsByFormat(string TargetFormat, int Total, int Completed, int Failed);

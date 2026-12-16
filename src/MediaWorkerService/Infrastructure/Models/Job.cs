@@ -5,7 +5,8 @@ public enum JobStatus
     Pending,
     Processing,
     Completed,
-    Failed
+    Failed,
+    Cancelled
 }
 
 public class Job

@@ -1,0 +1,9 @@
+# Опциональный стек наблюдаемости для K8s (Jaeger + Prometheus).
+# Применяется отдельно: kubectl apply -k k8s/observability
+# (Kibana/Elasticsearch в кластере не поднимаем — см. k8s/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cloudmediavortex
+resources:
+  - jaeger.yaml
+  - prometheus.yaml

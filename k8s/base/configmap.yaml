@@ -1,0 +1,30 @@
+# Не-секретная конфигурация сервисов (ТЗ: конфигурация из env).
+# Секреты (строки подключения, JWT-ключ, пароли) — в Secret, см. secret.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cmv-config
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ASPNETCORE_HTTP_PORTS: "8080"
+
+  # JWT (не секретные части)
+  Jwt__Issuer: "CloudMediaVortex.Identity"
+  Jwt__Audience: "CloudMediaVortex"
+
+  # Телеметрия (ТЗ п.6)
+  Telemetry__Enabled: "true"
+  Telemetry__OtlpEndpoint: "http://jaeger:4317"
+  Telemetry__PrometheusEnabled: "true"
+  Telemetry__Elasticsearch__Enabled: "false"
+  Telemetry__Elasticsearch__Uri: "http://elasticsearch:9200"
+
+  # Общие каталоги результатов/загрузок (общий PVC cmv-data)
+  Storage__OutputDirectory: "/data/output"
+  Storage__UploadsDirectory: "/data/uploads"
+
+  # ffmpeg (worker)
+  Ffmpeg__Enabled: "true"
+  Ffmpeg__BinaryPath: "ffmpeg"
+  Ffmpeg__OutputDirectory: "/data/output"
+  Ffmpeg__TimeoutMinutes: "8"

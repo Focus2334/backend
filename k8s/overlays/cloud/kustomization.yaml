@@ -1,0 +1,26 @@
+# Облачный overlay (Яндекс Облако / любой managed K8s).
+# Образы берутся из реестра; подставьте свой registry id вместо REPLACE_REGISTRY_ID.
+# Секреты: положите рядом secret.local.yaml (gitignored) и раскомментируйте resources.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  # - secret.local.yaml   # реальные секреты (не коммитить)
+images:
+  - name: cmv-identity
+    newName: cr.yandex/REPLACE_REGISTRY_ID/cmv-identity
+    newTag: latest
+  - name: cmv-manager
+    newName: cr.yandex/REPLACE_REGISTRY_ID/cmv-manager
+    newTag: latest
+  - name: cmv-worker
+    newName: cr.yandex/REPLACE_REGISTRY_ID/cmv-worker
+    newTag: latest
+patches:
+  - target:
+      kind: Ingress
+      name: cmv
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: cmv.example.com

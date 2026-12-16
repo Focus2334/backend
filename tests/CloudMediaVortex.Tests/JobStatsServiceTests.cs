@@ -101,4 +101,24 @@ public class JobStatsServiceTests
         Assert.NotEmpty(result.ByFormat);
         Assert.Empty(result.ByDay);
     }
+
+    [Fact]
+    public async Task GetStats_CountsCancelledInTotal()
+    {
+        var userId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        await using var db = CreateDb();
+        db.Jobs.AddRange(
+            NewJob(userId, JobStatus.Completed, "webm", now, now),
+            NewJob(userId, JobStatus.Cancelled, "mp4", now, now));
+        await db.SaveChangesAsync();
+
+        var service = new JobStatsService(db);
+        var result = await service.GetStatsAsync(userId, null, null, StatsGroupBy.All, CancellationToken.None);
+
+        Assert.Equal(2, result.Totals.Total);
+        Assert.Equal(1, result.Totals.Completed);
+        Assert.Equal(1, result.Totals.Cancelled);
+    }
 }

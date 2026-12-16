@@ -5,5 +5,8 @@ public enum JobStatus
     Pending,
     Processing,
     Completed,
-    Failed
+    Failed,
+
+    /// <summary>Задача отменена пользователем до начала обработки.</summary>
+    Cancelled
 }

@@ -1,0 +1,29 @@
+# Ingress (nginx). /api/auth/* → IdentityService, остальное → MediaManagerService
+# (включая WebSocket /hubs/jobs). host переопределяется в overlay.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cmv
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: cmv.local
+      http:
+        paths:
+          - path: /api/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: identity
+                port:
+                  number: 8080
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: manager
+                port:
+                  number: 8080

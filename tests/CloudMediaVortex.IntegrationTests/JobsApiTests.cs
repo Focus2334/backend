@@ -68,4 +68,96 @@ public class JobsApiTests(InfrastructureFixture infra)
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
+
+    [DockerFact]
+    public async Task UpdateJob_ChangeFormat_ReturnsUpdated()
+    {
+        using var app = TestAppFactory.Create<JobsDbContext>(infra);
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+
+        var jobId = await CreateJobAsync(client, "webm");
+
+        var patch = await client.PatchAsJsonAsync($"/api/jobs/{jobId}", new { targetFormat = "mp4" });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        using var doc = JsonDocument.Parse(await patch.Content.ReadAsStringAsync());
+        Assert.Equal("mp4", doc.RootElement.GetProperty("targetFormat").GetString());
+    }
+
+    [DockerFact]
+    public async Task UpdateJob_Cancel_SetsCancelled()
+    {
+        using var app = TestAppFactory.Create<JobsDbContext>(infra);
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+
+        var jobId = await CreateJobAsync(client, "webm");
+
+        var patch = await client.PatchAsJsonAsync($"/api/jobs/{jobId}", new { cancel = true });
+        Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+
+        using var doc = JsonDocument.Parse(await patch.Content.ReadAsStringAsync());
+        Assert.Equal("Cancelled", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    [DockerFact]
+    public async Task UpdateJob_NoFields_Returns400()
+    {
+        using var app = TestAppFactory.Create<JobsDbContext>(infra);
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+
+        var jobId = await CreateJobAsync(client, "webm");
+
+        var patch = await client.PatchAsJsonAsync($"/api/jobs/{jobId}", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, patch.StatusCode);
+    }
+
+    [DockerFact]
+    public async Task DeleteJob_RemovesJob()
+    {
+        using var app = TestAppFactory.Create<JobsDbContext>(infra);
+        using var client = app.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+
+        var jobId = await CreateJobAsync(client, "webm");
+
+        var delete = await client.DeleteAsync($"/api/jobs/{jobId}");
+        Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+
+        var get = await client.GetAsync($"/api/jobs/{jobId}");
+        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+    }
+
+    [DockerFact]
+    public async Task DeleteJob_ForeignUser_Returns404()
+    {
+        using var app = TestAppFactory.Create<JobsDbContext>(infra);
+        using var client = app.CreateClient();
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+        var jobId = await CreateJobAsync(client, "webm");
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", TestAuth.CreateToken());
+        var delete = await client.DeleteAsync($"/api/jobs/{jobId}");
+
+        Assert.Equal(HttpStatusCode.NotFound, delete.StatusCode);
+    }
+
+    private static async Task<Guid> CreateJobAsync(HttpClient client, string targetFormat)
+    {
+        var create = await client.PostAsJsonAsync(
+            "/api/jobs", new { sourceUrl = "https://example.com/a.mp4", targetFormat });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+
+        using var doc = JsonDocument.Parse(await create.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("id").GetGuid();
+    }
 }

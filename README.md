@@ -1,11 +1,15 @@
 # CloudMediaVortex — инструкция по запуску и проверке
 
+[![ci](https://github.com/Focus2334/backend/actions/workflows/ci.yml/badge.svg)](https://github.com/Focus2334/backend/actions/workflows/ci.yml)
+
 Микросервисная платформа асинхронной конвертации медиафайлов:
 **IdentityService** (регистрация и JWT), **MediaManagerService** (WebAPI + SignalR), **MediaWorkerService** (worker), PostgreSQL, RabbitMQ.
 
 > **Деплой в Yandex Cloud:** пошаговая инструкция — [`DEPLOY-YANDEX-CLOUD.md`](DEPLOY-YANDEX-CLOUD.md)
 > (Docker-образы → Yandex Container Registry → ВМ с Docker Compose → Caddy с TLS).
 > Готовые артефакты: [`Dockerfile`](Dockerfile), [`deploy/`](deploy/).
+>
+> **Деплой в Kubernetes:** манифесты kustomize (minikube / облако) и K8s Secrets — [`k8s/README.md`](k8s/README.md).
 
 ## 0. Предварительные требования
 
@@ -313,6 +317,35 @@ curl -s -X POST http://localhost:5000/api/jobs/upload ^
 
 Ограничения: `Storage:MaxUploadBytes` (по умолчанию 512 МБ) и `Kestrel:Limits:MaxRequestBodySize`. В демо-панели для этого есть поле выбора файла и кнопка «Загрузить и конвертировать».
 
+### 5.10. Обновление и удаление задачи
+
+`PATCH /api/jobs/{id}` (Bearer) — частичное обновление задачи в статусе `Pending`:
+
+```bat
+:: сменить целевой формат
+curl -s -X PATCH http://localhost:5000/api/jobs/<JOB_ID> ^
+     -H "Content-Type: application/json" -H "Authorization: Bearer %TOKEN%" ^
+     -d "{\"targetFormat\":\"mp4\"}"
+
+:: отменить задачу (status -> Cancelled)
+curl -s -X PATCH http://localhost:5000/api/jobs/<JOB_ID> ^
+     -H "Content-Type: application/json" -H "Authorization: Bearer %TOKEN%" ^
+     -d "{\"cancel\":true}"
+```
+
+- разрешено только для `Pending`; иначе → **409**;
+- пустое тело (нет `targetFormat` и `cancel`) → **400**; неподдерживаемый формат → **400**;
+- при отмене подписчику приходит `JobStatusChanged` со статусом `Cancelled`;
+- воркер проигнорирует отменённую задачу (lease берёт только `Pending`).
+
+`DELETE /api/jobs/{id}` (Bearer) — удаляет задачу вместе с её событиями:
+
+```bat
+curl -s -X DELETE http://localhost:5000/api/jobs/<JOB_ID> -H "Authorization: Bearer %TOKEN%"
+```
+
+- успех → **204 No Content**; задача в `Processing` → **409**; чужая/несуществующая → **404**.
+
 ## 6. Дополнительные проверки (опционально)
 
 - **Очереди**: в RabbitMQ UI (http://localhost:15673) видно очереди `media-processing-worker` и `media-processing-manager` с активными консьюмерами; `_error`-очереди пусты при штатной работе.
@@ -438,6 +471,33 @@ docker compose stop      :: остановить инфраструктуру (�
 docker compose down -v   :: остановить и удалить данные (полный сброс)
 ```
 
+## 10. CI/CD (GitHub Actions)
+
+| Workflow | Триггер | Что делает |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | PR, push в `main` | restore → build (warnings-as-errors) → lint (`dotnet format`) → unit + coverage (порог ≥60% по бизнес-логике, [`scripts/check-coverage.ps1`](scripts/check-coverage.ps1)) → integration (Testcontainers) → audit (`dotnet list package --vulnerable`) |
+| [`docker.yml`](.github/workflows/docker.yml) | push в `main`, теги `v*` | сборка 3 образов и публикация в GHCR (`ghcr.io/<owner>/cmv-*`) |
+| [`deploy.yml`](.github/workflows/deploy.yml) | вручную / тег `deploy-*` | `kubectl apply -k k8s/<overlay>` + ожидание rollout |
+
+Секреты: `KUBE_CONFIG` (base64 kubeconfig) — в GitHub Secrets; образы публикуются по `GITHUB_TOKEN`. Обновления зависимостей — [`.github/dependabot.yml`](.github/dependabot.yml).
+
+## 11. Топология RabbitMQ (exchange/queue)
+
+MassTransit выстраивает топологию Publish/Subscribe по типам сообщений:
+
+| Сущность | Имя | Назначение |
+|---|---|---|
+| Exchange | `Contracts:ProcessMediaCommand` | публикуется Manager, потребляется Worker |
+| Exchange | `Contracts:JobCompletedEvent`, `Contracts:JobFailedEvent` | публикуются Worker, потребляются Manager |
+| Очередь | `media-processing-worker` | команды на обработку (консьюмер Worker) |
+| Очередь | `media-processing-manager` | события завершения (консьюмер Manager → SignalR) |
+| DLQ | `media-processing-worker_error` | poison-сообщения после исчерпания Retry |
+
+- Тип обмена — fanout (по умолчанию MassTransit); имена exchange соответствуют полным именам контрактов.
+- Retry: 3 повторные попытки с интервалом 2 сек ([`JobProcessingLimits`](src/MediaWorkerService/Infrastructure/JobProcessingLimits.cs)); после исчерпания сообщение уходит в DLQ, задача помечается `Failed`.
+- Публикация команды при создании задачи атомарна с записью в БД (MassTransit EF Outbox).
+- Проверить очереди: RabbitMQ Management UI <http://localhost:15673> (cmv / cmv_pass_dev).
+
 ## Сводка эндпоинтов и адресов
 
 | Что | Адрес |
@@ -451,6 +511,8 @@ docker compose down -v   :: остановить и удалить данные 
 | GET /api/jobs/{id} | статус своей задачи (Bearer) |
 | GET /api/jobs | история своих задач (Bearer) |
 | GET /api/jobs/stats | агрегированная статистика своих задач (Bearer) |
+| PATCH /api/jobs/{id} | обновление формата / отмена задачи (Bearer) |
+| DELETE /api/jobs/{id} | удаление своей задачи (Bearer) |
 | GET /health | liveness (все сервисы) |
 | GET /health/ready | readiness: PostgreSQL (+ RabbitMQ для Manager/Worker) |
 | Демо-фронтенд | http://localhost:5000/ (Development; исходники — `frontend/`) |

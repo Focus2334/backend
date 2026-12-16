@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build (warnings as errors)
+        run: dotnet build -c Release --no-restore
+
+      - name: Lint (dotnet format)
+        run: dotnet format --verify-no-changes --no-restore
+
+      - name: Unit tests + coverage
+        run: >
+          dotnet test tests/CloudMediaVortex.Tests/CloudMediaVortex.Tests.csproj
+          -c Release --no-build
+          --collect:"XPlat Code Coverage"
+          --settings coverlet.runsettings
+          --results-directory TestResults/unit
+
+      - name: Enforce business-logic coverage (>=60%)
+        run: pwsh -NoProfile -File scripts/check-coverage.ps1 -Report "TestResults/unit/*/coverage.cobertura.xml" -Threshold 60
+
+      - name: Integration tests (Testcontainers)
+        run: dotnet test tests/CloudMediaVortex.IntegrationTests/CloudMediaVortex.IntegrationTests.csproj -c Release --no-build
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: TestResults/**/coverage.cobertura.xml
+          if-no-files-found: ignore
+
+      - name: Scan for vulnerable packages
+        run: dotnet list package --vulnerable --include-transitive

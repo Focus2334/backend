@@ -2,10 +2,12 @@ using System.Security.Claims;
 using CloudMediaVortex.Telemetry;
 using Contracts;
 using MassTransit;
+using MediaManagerService.Hubs;
 using MediaManagerService.Infrastructure;
 using MediaManagerService.Infrastructure.Models;
 using MediaManagerService.Security;
 using MediaManagerService.Statistics;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -28,6 +30,8 @@ public static class JobsEndpoints
         group.MapGet("/{id:guid}", GetJobAsync).WithName("GetJob");
         group.MapGet("/{id:guid}/result", GetResultAsync).WithName("GetJobResult");
         group.MapGet("/", GetJobsAsync).WithName("GetJobs");
+        group.MapPatch("/{id:guid}", UpdateJobAsync).WithName("UpdateJob");
+        group.MapDelete("/{id:guid}", DeleteJobAsync).WithName("DeleteJob");
 
         return app;
     }
@@ -392,6 +396,131 @@ public static class JobsEndpoints
         "webp" => "image/webp",
         _ => "application/octet-stream"
     };
+
+    /// <summary>
+    /// Частичное обновление своей задачи (PATCH): смена целевого формата и/или отмена.
+    /// Разрешено только для задач в статусе Pending.
+    /// </summary>
+    private static async Task<IResult> UpdateJobAsync(
+        Guid id,
+        UpdateJobRequest request,
+        JobsDbContext db,
+        IHubContext<JobsHub> hubContext,
+        ClaimsPrincipal user,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        var userId = user.GetUserId();
+
+        var job = await db.Jobs.FirstOrDefaultAsync(j => j.Id == id && j.UserId == userId, ct);
+        if (job is null)
+        {
+            return JobNotFound(id);
+        }
+
+        if (job.Status != JobStatus.Pending)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Job not editable",
+                detail: $"Job '{id}' is in status '{job.Status}'; only pending jobs can be modified.");
+        }
+
+        var cancelled = request.Cancel == true;
+        var newFormat = request.TargetFormat?.Trim().ToLowerInvariant();
+
+        if (!cancelled && string.IsNullOrWhiteSpace(newFormat))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["request"] = ["Provide 'targetFormat' and/or 'cancel: true'."]
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(newFormat) && !MediaFormats.IsSupported(newFormat))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["targetFormat"] = [$"Unsupported target format '{request.TargetFormat}'. Supported: {string.Join(", ", MediaFormats.Supported)}."]
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(newFormat))
+        {
+            job.TargetFormat = newFormat;
+        }
+
+        if (cancelled)
+        {
+            job.Status = JobStatus.Cancelled;
+        }
+
+        job.LastUpdated = DateTimeOffset.UtcNow;
+
+        db.JobEvents.Add(new JobEvent
+        {
+            Id = Guid.NewGuid(),
+            JobId = job.Id,
+            EventName = cancelled ? "JobCancelled" : "JobUpdated",
+            Message = cancelled
+                ? "Job cancelled by user."
+                : $"Target format changed to '{job.TargetFormat}'.",
+            Timestamp = DateTimeOffset.UtcNow
+        });
+
+        await db.SaveChangesAsync(ct);
+
+        logger.LogInformation(
+            "Job {JobId} updated by user {UserId} (cancelled={Cancelled})", job.Id, userId, cancelled);
+
+        if (cancelled)
+        {
+            await hubContext.Clients
+                .Group(JobsHub.GroupName(job.Id.ToString()))
+                .SendAsync("JobStatusChanged",
+                    new JobStatusChanged(job.Id, job.Status.ToString(), "Job cancelled by user."), ct);
+        }
+
+        return Results.Ok(ToResponse(job));
+    }
+
+    /// <summary>
+    /// Удаление своей задачи вместе с её событиями (DELETE). Задача в обработке
+    /// удалению не подлежит.
+    /// </summary>
+    private static async Task<IResult> DeleteJobAsync(
+        Guid id,
+        JobsDbContext db,
+        ClaimsPrincipal user,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        var userId = user.GetUserId();
+
+        var job = await db.Jobs.FirstOrDefaultAsync(j => j.Id == id && j.UserId == userId, ct);
+        if (job is null)
+        {
+            return JobNotFound(id);
+        }
+
+        if (job.Status == JobStatus.Processing)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict,
+                title: "Job in progress",
+                detail: $"Job '{id}' is being processed and cannot be deleted.");
+        }
+
+        await db.JobEvents.Where(e => e.JobId == id).ExecuteDeleteAsync(ct);
+        db.Jobs.Remove(job);
+        await db.SaveChangesAsync(ct);
+
+        logger.LogInformation("Job {JobId} deleted by user {UserId}", id, userId);
+
+        return Results.NoContent();
+    }
+
+    private static IResult JobNotFound(Guid id) =>
+        Results.Problem(statusCode: StatusCodes.Status404NotFound,
+            title: "Job not found", detail: $"Job '{id}' does not exist.");
 
     private static JobResponse ToResponse(Job job) =>
         new(job.Id, job.UserId, job.Status.ToString(), job.SourceUrl, job.TargetFormat,

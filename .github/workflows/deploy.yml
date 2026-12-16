@@ -1,0 +1,47 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      overlay:
+        description: 'kustomize overlay'
+        type: choice
+        default: overlays/cloud
+        options:
+          - overlays/cloud
+          - overlays/minikube
+  push:
+    tags: ['deploy-*']
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'v1.31.0'
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p "$HOME/.kube"
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 --decode > "$HOME/.kube/config"
+          chmod 600 "$HOME/.kube/config"
+
+      - name: Apply manifests
+        run: kubectl apply -k "k8s/${{ github.event.inputs.overlay || 'overlays/cloud' }}"
+
+      - name: Wait for rollouts
+        run: |
+          kubectl -n cloudmediavortex rollout status deployment/identity --timeout=180s
+          kubectl -n cloudmediavortex rollout status deployment/manager --timeout=180s
+          kubectl -n cloudmediavortex rollout status deployment/worker --timeout=180s
