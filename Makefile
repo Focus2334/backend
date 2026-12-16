@@ -21,7 +21,7 @@ format: ## Отформатировать код
 lint: ## Проверить форматирование и анализаторы без изменений
 	dotnet format --verify-no-changes
 
-infra-up: ## Поднять инфраструктуру (PostgreSQL, RabbitMQ, Jaeger, Prometheus, ELK)
+infra-up: ## Поднять инфраструктуру (PostgreSQL, RabbitMQ, Jaeger, Prometheus, Grafana, ELK, Logstash)
 	docker compose up -d
 
 infra-down: ## Остановить инфраструктуру

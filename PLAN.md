@@ -122,10 +122,10 @@ Definition of Done этапа ✅:
 - [x] Метрики: OpenTelemetry → Prometheus `/metrics` (Runtime/GC/HTTP + кастомный Meter `CloudMediaVortex`).
 - [x] Бизнес-метрики: `jobs_created_total`, `jobs_completed_total`, `jobs_failed_total`, `job_processing_duration_seconds`, gauge `tasks_pending_total` / `tasks_processing_total`.
 - [x] Логи: Serilog JSON + обогащение `TraceId`/`SpanId` (ActivityEnricher), `CorrelationId`/`UserId` (RequestContextMiddleware); опциональный sink в Elasticsearch.
-- [x] Локальный `docker-compose.yml`: Jaeger, Prometheus, Elasticsearch, Kibana (+ [`prometheus.yml`](prometheus.yml)).
+- [x] Локальный `docker-compose.yml`: Jaeger, Prometheus, Grafana, Elasticsearch, Kibana, Logstash (+ [`prometheus.yml`](prometheus.yml), [`prometheus/alerts.yml`](prometheus/alerts.yml)).
 - [x] Production-стек [`deploy/docker-compose.yml`](deploy/docker-compose.yml): сервисы наблюдаемости под профилем `observability`, [`deploy/prometheus.yml`](deploy/prometheus.yml), проброс переменных `Telemetry__*`.
 - [x] Воркер переведён на web-хост (Kestrel) ради `/metrics` и `/health`.
-- [ ] (Опционально) Grafana-дашборды, алерты Prometheus, Yandex Cloud Logging/Monitoring — за пределами этапа.
+- [x] Grafana-дашборд ([`grafana/dashboards/cmv-overview.json`](grafana/dashboards/cmv-overview.json)), алерты Prometheus ([`prometheus/alerts.yml`](prometheus/alerts.yml)) и опциональный канал логов Logstash ([`logstash/pipeline/logstash.conf`](logstash/pipeline/logstash.conf)). Yandex Cloud Logging/Monitoring — вне рамок репозитория.
 
 ## Отложено на следующие этапы
 - Kubernetes/minikube, CI/CD, полный объем тестов, Kubernetes Secrets.

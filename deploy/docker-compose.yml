@@ -77,11 +77,13 @@ services:
       Swagger__Enabled: ${SWAGGER_ENABLED:-false}
       Swagger__RoutePrefix: identity/swagger
       Swagger__OpenApiPattern: "/identity/openapi/{documentName}.json"
-      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch.
+      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch/Logstash.
       Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
       Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
       Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
       Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+      Telemetry__Logstash__Enabled: ${LOGSTASH_ENABLED:-false}
+      Telemetry__Logstash__Uri: ${LOGSTASH_URI:-http://logstash:5000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,11 +107,13 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?JWT_SIGNING_KEY is required}
       # Swagger: /swagger и /openapi/v1.json (при SWAGGER_ENABLED=true).
       Swagger__Enabled: ${SWAGGER_ENABLED:-false}
-      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch.
+      # Телеметрия (ТЗ п.6): OTLP→Jaeger, метрики /metrics, логи→Elasticsearch/Logstash.
       Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
       Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
       Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
       Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+      Telemetry__Logstash__Enabled: ${LOGSTASH_ENABLED:-false}
+      Telemetry__Logstash__Uri: ${LOGSTASH_URI:-http://logstash:5000}
       # Каталог результатов конвертации (общий volume worker-output) для GET /api/jobs/{id}/result.
       Storage__OutputDirectory: /data/output
       # Каталог загруженных файлов (общий volume uploads) для POST /api/jobs/upload.
@@ -148,6 +152,8 @@ services:
       Telemetry__OtlpEndpoint: ${OTLP_ENDPOINT:-http://jaeger:4317}
       Telemetry__Elasticsearch__Enabled: ${ELASTICSEARCH_ENABLED:-false}
       Telemetry__Elasticsearch__Uri: http://elasticsearch:9200
+      Telemetry__Logstash__Enabled: ${LOGSTASH_ENABLED:-false}
+      Telemetry__Logstash__Uri: ${LOGSTASH_URI:-http://logstash:5000}
     volumes:
       - worker-output:/data/output
       # Общий volume загрузок: воркер читает файлы, сохранённые manager'ом.
@@ -187,6 +193,7 @@ services:
     profiles: ["observability"]
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - "9090:9090"
     logging:
@@ -237,6 +244,53 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.3.0}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      # Значение по умолчанию — только для локальной проверки; в production задайте GRAFANA_PASSWORD.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Источник данных и дашборды провижнятся из каталогов ниже.
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"  # Grafana UI (ограничьте доступ security group)
+    depends_on:
+      - prometheus
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  logstash:
+    image: ${LOGSTASH_IMAGE:-docker.elastic.co/logstash/logstash:8.15.3}
+    restart: unless-stopped
+    networks:
+      - cmv
+    profiles: ["observability"]
+    environment:
+      LS_JAVA_OPTS: ${LS_JAVA_OPTS:--Xms256m -Xmx256m}
+    volumes:
+      # Пайплайн: http input (5000) → elasticsearch (индексы cmv-*).
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+    # Порт 5000 не публикуется: сервисы шлют логи по внутренней сети (http://logstash:5000).
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   caddy:
     image: ${CADDY_IMAGE:-caddy:2-alpine}
     restart: unless-stopped
@@ -278,3 +332,4 @@ volumes:
   caddy-data:
   caddy-config:
   elasticsearch-data:
+  grafana-data:

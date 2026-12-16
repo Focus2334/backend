@@ -22,7 +22,7 @@
 | 3 | Kubernetes (kustomize) + minikube | K8s-манифесты, деплой minikube, K8s Secrets, probes | P0 |
 | 4 | CI/CD (GitHub Actions) | build/test/lint/docker/push/deploy, CI-secrets | P0 |
 | 5 | CRUD API + топология очередей в README | REST CRUD, топология exchange/queue в README | P1 |
-| 6 | Наблюдаемость (опционально) | Logstash / Grafana / алерты / queue-length gauge | P2 |
+| 6 | Наблюдаемость | Logstash / Grafana / алерты / queue-length gauge | P2 |
 
 Зависимости: **0 → 1 → 2 → 3 → 4**, этапы 5 и 6 могут выполняться параллельно после 4.
 Этап 0 обязателен до 4 (CI использует lint/анализаторы). Этап 1 обязателен до 3 (probes опираются на `/health/ready`).
@@ -146,19 +146,21 @@
 
 ---
 
-## Этап 6. Наблюдаемость (опционально, P2)
+## Этап 6. Наблюдаемость (P2)
 
-- [ ] Logstash-пайплайн (`deploy/logstash/`) **или** явно зафиксировать решение «Serilog → Elasticsearch напрямую» в README.
-- [ ] Grafana-дашборды + Prometheus-алерты (`deploy/grafana/`, `deploy/alerts.yml`).
-- [ ] Метрика длины очередей `rabbitmq_queue_messages` (см. Этап 1).
+- [x] Logstash-пайплайн [`logstash/pipeline/logstash.conf`](logstash/pipeline/logstash.conf) (http input → Elasticsearch, `json_lines`) + opt-in HTTP-sink Serilog (`Telemetry:Logstash:Enabled`). Прямая отправка в Elasticsearch сохранена как альтернатива (включается один из каналов).
+- [x] Grafana: провижн datasource (`prometheus`) + дашборд [`grafana/dashboards/cmv-overview.json`](grafana/dashboards/cmv-overview.json); Prometheus-алерты [`prometheus/alerts.yml`](prometheus/alerts.yml) (`HighHttpErrorRate`, `WorkerQueueBacklog`, `JobsFailingFrequently`) и `rule_files` в [`prometheus.yml`](prometheus.yml).
+- [x] Метрика длины очередей `rabbitmq_queue_messages{queue=...}` (реализована в Этапе 1; используется панелью Grafana и алертом `WorkerQueueBacklog`).
+- [x] Локальный стек: сервисы `grafana` (3000) и `logstash` (9600) в [`docker-compose.yml`](docker-compose.yml); production — профиль `observability` в [`deploy/docker-compose.yml`](deploy/docker-compose.yml) и копирование конфигов в [`deploy/remote-deploy.ps1`](deploy/remote-deploy.ps1).
+- [x] README: раздел [7.3 (алерты)](README.md), [7.6 Grafana](README.md), [7.7 Logstash](README.md) и сводка адресов/портов.
 
 ---
 
 ## Definition of Done проекта (после всех P0)
 
-- [ ] Один PR проходит CI: build + lint + unit + integration + coverage ≥60%.
-- [ ] Образы собираются и публикуются автоматически; деплой применяет K8s-манифесты.
-- [ ] Стек поднимается в minikube одной командой (`make k8s-up` / `kubectl apply -k`).
-- [ ] Все сервисы: `/health` (liveness) + `/health/ready` (readiness), метрики `/metrics`, трассировка в Jaeger.
-- [ ] Секреты — только через GitHub/K8s Secrets.
-- [ ] README описывает локальный запуск, топологию очередей, деплой и наблюдаемость.
+- [ ] Один PR проходит CI: build + lint + unit + integration + coverage ≥60% (пайплайн настроен в [`ci.yml`](.github/workflows/ci.yml); подтверждается при первом PR).
+- [x] Образы собираются и публикуются автоматически ([`docker.yml`](.github/workflows/docker.yml)); деплой применяет K8s-манифесты ([`deploy.yml`](.github/workflows/deploy.yml)).
+- [x] Стек поднимается в minikube одной командой (`make k8s-up` / [`kubectl apply -k`](k8s/overlays/minikube/kustomization.yaml)).
+- [x] Все сервисы: `/health` (liveness) + `/health/ready` (readiness), метрики `/metrics`, трассировка в Jaeger.
+- [x] Секреты — только через GitHub/K8s Secrets (в git — плейсхолдеры).
+- [x] README описывает локальный запуск, топологию очередей, деплой и наблюдаемость.

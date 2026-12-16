@@ -86,9 +86,34 @@ if (Test-Path $frontendDir) {
     }
 }
 
-# Files created on Windows may use CRLF; Docker Compose and Caddy require LF.
+# Наблюдаемость (ТЗ п.6): конфигурация Prometheus, алерты, Grafana и Logstash
+# монтируются в контейнеры из $RemoteDir (см. deploy/docker-compose.yml, профиль observability).
+Write-Host "==> Copying observability config to ${sshTarget}:$RemoteDir" -ForegroundColor Cyan
+ssh -i $SshKeyPath -o StrictHostKeyChecking=accept-new $sshTarget "mkdir -p '$RemoteDir/grafana' '$RemoteDir/logstash'"
+if ($LASTEXITCODE -ne 0) { throw "Failed to create observability directories on the VM." }
+
+scp -i $SshKeyPath -o StrictHostKeyChecking=accept-new `
+    (Join-Path $PSScriptRoot "prometheus.yml") `
+    (Join-Path $PSScriptRoot "alerts.yml") `
+    "${sshTarget}:$RemoteDir/"
+if ($LASTEXITCODE -ne 0) { throw "scp of Prometheus config failed." }
+
+$grafanaDir = Join-Path $PSScriptRoot "grafana"
+if (Test-Path $grafanaDir) {
+    scp -i $SshKeyPath -o StrictHostKeyChecking=accept-new -r $grafanaDir "${sshTarget}:$RemoteDir/"
+    if ($LASTEXITCODE -ne 0) { throw "scp of grafana failed." }
+}
+
+$logstashDir = Join-Path $PSScriptRoot "logstash"
+if (Test-Path $logstashDir) {
+    scp -i $SshKeyPath -o StrictHostKeyChecking=accept-new -r $logstashDir "${sshTarget}:$RemoteDir/"
+    if ($LASTEXITCODE -ne 0) { throw "scp of logstash failed." }
+}
+
+# Files created on Windows may use CRLF; Docker Compose, Caddy, Prometheus and
+# Grafana provisioning require LF.
 Write-Host "==> Normalizing line endings (LF)" -ForegroundColor Cyan
-ssh -i $SshKeyPath -o StrictHostKeyChecking=accept-new $sshTarget "cd '$RemoteDir' && sed -i 's/\r$//' .env docker-compose.yml Caddyfile"
+ssh -i $SshKeyPath -o StrictHostKeyChecking=accept-new $sshTarget "cd '$RemoteDir' && sed -i 's/\r$//' .env docker-compose.yml Caddyfile prometheus.yml alerts.yml && find grafana logstash -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.json' -o -name '*.conf' \) -exec sed -i 's/\r$//' {} +"
 if ($LASTEXITCODE -ne 0) { throw "Failed to normalize line endings." }
 
 if (-not $SkipRegistryLogin) {

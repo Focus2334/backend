@@ -16,7 +16,7 @@
 - **.NET SDK 10** (`dotnet --list-sdks` должен показать 10.x).
 - **Docker Desktop** запущен (демон отвечает на `docker info`).
 - **ffmpeg** в `PATH` (или укажите путь в `Ffmpeg:BinaryPath`; для прогона без ffmpeg установите `Ffmpeg:Enabled=false` — включится имитация работы).
-- Свободные порты: **5000** (Manager API), **5001** (Identity API), **5433** (PostgreSQL), **5673** (RabbitMQ), **15673** (RabbitMQ UI), **9464** (worker `/metrics`), **16686** (Jaeger UI), **4317/4318** (OTLP), **9090** (Prometheus), **9200** (Elasticsearch), **5601** (Kibana).
+- Свободные порты: **5000** (Manager API), **5001** (Identity API), **5433** (PostgreSQL), **5673** (RabbitMQ), **15673** (RabbitMQ UI), **9464** (worker `/metrics`), **16686** (Jaeger UI), **4317/4318** (OTLP), **9090** (Prometheus), **3000** (Grafana UI), **9200** (Elasticsearch), **5601** (Kibana), **9600** (Logstash HTTP-вход, опционально).
 
 > На этой машине порты 5432/5672 заняты локальными сервисами (Windows-PostgreSQL и RabbitMQ в WSL), поэтому используется смещенный маппинг. Креды инфраструктуры: `cmv / cmv_pass_dev`.
 >
@@ -388,9 +388,11 @@ ffprobe -v error -show_entries format=format_name,duration,size ^
 |---|---|---|
 | Трассировка | OpenTelemetry → OTLP → Jaeger | <http://localhost:16686> |
 | Метрики | OpenTelemetry → Prometheus `/metrics` | <http://localhost:9090> |
+| Дашборды/алерты | Grafana (datasource Prometheus) + правила [`prometheus/alerts.yml`](prometheus/alerts.yml) | <http://localhost:3000> |
 | Логи | Serilog (JSON) → Elasticsearch | <http://localhost:5601> (Kibana) |
+| Логи (опц.) | Serilog HTTP sink → Logstash → Elasticsearch | вход <http://localhost:9600> |
 
-`docker compose up -d` поднимает не только PostgreSQL и RabbitMQ, но и Jaeger, Prometheus, Elasticsearch и Kibana.
+`docker compose up -d` поднимает не только PostgreSQL и RabbitMQ, но и Jaeger, Prometheus, Grafana, Elasticsearch, Kibana и Logstash.
 
 ### 7.1. Эндпоинты метрик
 
@@ -414,6 +416,7 @@ ffprobe -v error -show_entries format=format_name,duration,size ^
 - Очереди: gauge `rabbitmq_queue_messages{queue="..."}` (при заданном `Telemetry:RabbitMq:ManagementUri`) + метрики шины MassTransit.
 - Стандартные: `http_server_request_duration_*`, `dotnet_*` (GC, куча, потоки), `process_*`.
 - Примеры запросов в Prometheus: `tasks_pending_total`, `rate(jobs_completed_total[5m])`, `rabbitmq_queue_messages`.
+- Правила алертов: [`prometheus/alerts.yml`](prometheus/alerts.yml) монтируется в контейнер как `/etc/prometheus/alerts.yml` (см. `rule_files` в [`prometheus.yml`](prometheus.yml)). Алерты: `HighHttpErrorRate` (доля 5xx > 5%), `WorkerQueueBacklog` (очередь `media-processing-worker` > 50), `JobsFailingFrequently` (> 5 падений за 10 мин). Сработавшие — Prometheus → **Alerts**.
 
 ### 7.4. Kibana (логи)
 
@@ -430,6 +433,26 @@ ffprobe -v error -show_entries format=format_name,duration,size ^
 - **Метрики очередей:** при заданном `Telemetry:RabbitMq:ManagementUri` публикуется gauge `rabbitmq_queue_messages{queue="..."}` (значение берётся из RabbitMQ Management API). В `appsettings.Development.json` Manager/Worker он указывает на <http://localhost:15673>.
 - **Rate limiting:** `POST /api/auth/register` и `/login` ограничены fixed-window лимитом на IP (секция `RateLimiting:Auth`: `PermitLimit`, `WindowSeconds`); при превышении — `429 Too Many Requests`.
 - **Трассировки SignalR:** подписка на задачу и отправка уведомления оборачиваются в спаны (`CloudMediaVortex.SignalR`), видимые в Jaeger.
+
+### 7.6. Grafana (дашборды и алерты)
+
+1. Откройте <http://localhost:3000> (в локальной среде `admin / admin`; в production задайте `GRAFANA_PASSWORD`).
+2. Источник данных Prometheus (`http://prometheus:9090`) и дашборд **«CloudMediaVortex — обзор»** ([`grafana/dashboards/cmv-overview.json`](grafana/dashboards/cmv-overview.json)) провижнятся автоматически из [`grafana/provisioning`](grafana/provisioning).
+3. Панели дашборда: `tasks_pending_total` / `tasks_processing_total`, rate `jobs_completed_total` / `jobs_failed_total`, HTTP p95 (`http_server_request_duration_seconds`), `rabbitmq_queue_messages{queue=...}`.
+4. Правила алертов — [`prometheus/alerts.yml`](prometheus/alerts.yml); сработавшие видны в Prometheus → **Alerts**.
+
+### 7.7. Logstash (опциональный канал логов)
+
+Serilog умеет слать логи не напрямую в Elasticsearch, а через Logstash (HTTP sink → `json_lines` → Elasticsearch, индексы `cmv-*`). Это альтернатива прямой отправке (`Telemetry:Elasticsearch:Enabled`).
+
+- Пайплайн: [`logstash/pipeline/logstash.conf`](logstash/pipeline/logstash.conf) — http input (порт 5000 контейнера) → `elasticsearch:9200`.
+- Локально контейнер публикует вход на хосте как **9600** (порт 5000 занят Manager). Включение переменными окружения:
+  ```bat
+  set Telemetry__Logstash__Enabled=true
+  set Telemetry__Logstash__Uri=http://localhost:9600
+  ```
+  В Docker-сети production — `http://logstash:5000`.
+- Включайте **один** из каналов — `Telemetry:Elasticsearch:Enabled` **или** `Telemetry:Logstash:Enabled`, чтобы не дублировать логи в индексах.
 
 ## 8. Демонстрационный фронтенд
 
@@ -524,4 +547,6 @@ MassTransit выстраивает топологию Publish/Subscribe по т�
 | Metrics (Prometheus) | /metrics у каждого сервиса: 5001, 5000, 9464 (worker) |
 | Jaeger UI | http://localhost:16686 (OTLP: 4317 gRPC, 4318 HTTP) |
 | Prometheus UI | http://localhost:9090 |
+| Grafana UI | http://localhost:3000 (datasource Prometheus; дашборд «CloudMediaVortex — обзор») |
 | Kibana UI | http://localhost:5601 (Elasticsearch: http://localhost:9200) |
+| Logstash HTTP-вход | http://localhost:9600 (опционально; `Telemetry:Logstash:Enabled=true`) |

@@ -20,6 +20,21 @@ public sealed class TelemetryOptions
     public string PrometheusPath { get; set; } = "/metrics";
 
     public ElasticsearchOptions Elasticsearch { get; set; } = new();
+
+    /// <summary>Опциональная отправка логов в Logstash (Serilog HTTP sink → Logstash → Elasticsearch).</summary>
+    public LogstashOptions Logstash { get; set; } = new();
+}
+
+/// <summary>Отправка логов в Logstash по HTTP (input http в pipeline Logstash).</summary>
+public sealed class LogstashOptions
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// HTTP-эндпоинт Logstash (input http). Локально Logstash публикует вход на хосте как 9600
+    /// (порт 5000 занят MediaManagerService), в docker-сети — http://logstash:5000.
+    /// </summary>
+    public string Uri { get; set; } = "http://localhost:9600";
 }
 
 /// <summary>Отправка структурных логов Serilog напрямую в Elasticsearch (Kibana читает те же индексы).</summary>

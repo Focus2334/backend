@@ -1,0 +1,29 @@
+# Правила алертов Prometheus (ТЗ: метрики/наблюдаемость).
+groups:
+  - name: cloudmediavortex
+    rules:
+      - alert: HighHttpErrorRate
+        expr: |
+          sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+            / sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Доля 5xx у {{ $labels.job }} выше 5%"
+
+      - alert: WorkerQueueBacklog
+        expr: rabbitmq_queue_messages{queue="media-processing-worker"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Очередь media-processing-worker переполнена ({{ $value }} сообщений)"
+
+      - alert: JobsFailingFrequently
+        expr: increase(jobs_failed_total[10m]) > 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Много падающих задач за 10 минут ({{ $value }})"

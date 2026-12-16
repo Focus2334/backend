@@ -48,6 +48,7 @@ services:
     container_name: cmv-prometheus
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - "9090:9090"    # Prometheus UI (http://localhost:9090)
 
@@ -79,6 +80,36 @@ services:
       elasticsearch:
         condition: service_healthy
 
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: cmv-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"    # Grafana UI (http://localhost:3000)
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.15.3
+    container_name: cmv-logstash
+    environment:
+      LS_JAVA_OPTS: "-Xms256m -Xmx256m"
+    ports:
+      - "9600:5000"    # HTTP-вход Serilog (хост 9600 → контейнер 5000: 5000 занят Manager)
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   elasticsearch_data:
+  grafana_data:

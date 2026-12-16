@@ -33,6 +33,19 @@ public static class SerilogExtensions
             });
         }
 
+        var logstash = config.GetSection($"{TelemetryOptions.SectionName}:Logstash")
+            .Get<LogstashOptions>();
+
+        if (logstash is { Enabled: true })
+        {
+            // Serilog → Logstash (http input) → Elasticsearch: альтернатива прямой отправке в ES.
+            // Построчный JSON (Logstash: codec json_lines).
+            configuration.WriteTo.Http(
+                logstash.Uri,
+                queueLimitBytes: null,
+                batchFormatter: new NewlineJsonBatchFormatter());
+        }
+
         return configuration;
     }
 }
